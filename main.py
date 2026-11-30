@@ -1688,7 +1688,8 @@ def write_registry_block(excel, issued_path: str, invoice_num: str, prepared: li
 
 
 def build_labels(cfg: dict, client_name: str, issued_file_name: str, form_folder_name: str,
-                 invoice_num: str, use_open_form: bool, from_clipboard_only: bool, log_cb) -> dict:
+                 invoice_num: str, use_open_form: bool, from_clipboard_only: bool, log_cb,
+                 mfg_month: int = None, mfg_year: int = None) -> dict:
     issued_path = (
         os.path.join(cfg["label_issued_root"], issued_file_name)
         if issued_file_name and issued_file_name != "(не выбрана)" else ""
@@ -1716,7 +1717,9 @@ def build_labels(cfg: dict, client_name: str, issued_file_name: str, form_folder
         raise RuntimeError("Не удалось распознать товары в скопированном тексте 1С.")
 
     now = datetime.now()
-    month_year_str = f"{MONTHS_RU_NOM[now.month]} {now.year}г."
+    sel_month = mfg_month if (mfg_month and 1 <= mfg_month <= 12) else now.month
+    sel_year = mfg_year if mfg_year else now.year
+    month_year_str = f"{MONTHS_RU_NOM[sel_month]} {sel_year}г."
     today_str = now.strftime("%d.%m.%Y")
 
     prepared = []
@@ -1754,7 +1757,7 @@ def build_labels(cfg: dict, client_name: str, issued_file_name: str, form_folder
                 log_cb(f"В папке «{form_folder_name}» нет шаблона .doc/.docx — Word-этикетки пропущены.")
             else:
                 ext = os.path.splitext(tpl_path)[1]
-                log_cb(f"Создаём Word-этикетки ({len(prepared)} шт.) по шаблону «{os.path.basename(tpl_path)}»...")
+                log_cb(f"Создаём Word-этикетки ({len(prepared)} шт., дата: {month_year_str}) по шаблону «{os.path.basename(tpl_path)}»...")
                 word = win32com.client.Dispatch("Word.Application")
                 keep_open = len(prepared) <= 3
                 word.Visible = keep_open
@@ -1802,7 +1805,8 @@ def build_labels(cfg: dict, client_name: str, issued_file_name: str, form_folder
 
 
 def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_folder_name: str,
-                      invoice_num: str, use_open_form: bool, from_clipboard_only: bool, log_cb) -> dict:
+                      invoice_num: str, use_open_form: bool, from_clipboard_only: bool, log_cb,
+                      mfg_month: int = None, mfg_year: int = None) -> dict:
     issued_path = (
         os.path.join(cfg["label_issued_root"], issued_file_name)
         if issued_file_name and issued_file_name != "(не выбрана)" else ""
@@ -1830,8 +1834,10 @@ def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_f
         raise RuntimeError("Не удалось распознать товары в скопированном тексте 1С.")
 
     now = datetime.now()
+    sel_month = mfg_month if (mfg_month and 1 <= mfg_month <= 12) else now.month
+    sel_year = mfg_year if mfg_year else now.year
     today_str = now.strftime("%d.%m.%Y")
-    mfg_date = datetime(now.year, now.month, 15, 12, 0)
+    mfg_date = datetime(sel_year, sel_month, 15, 12, 0)
 
     prepared = []
     for item in items:
@@ -1869,7 +1875,7 @@ def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_f
                 log_cb(f"В папке «{form_folder_name}» нет шаблона .xlsx/.xls — этикетки Марс пропущены.")
             else:
                 ext = os.path.splitext(tpl_path)[1]
-                log_cb(f"Создаём этикетки Марс ({len(prepared)} шт.) по шаблону «{os.path.basename(tpl_path)}»...")
+                log_cb(f"Создаём этикетки Марс ({len(prepared)} шт., дата: {MONTHS_RU_NOM[sel_month]} {sel_year}) по шаблону «{os.path.basename(tpl_path)}»...")
                 keep_open = len(prepared) <= 3
                 for p in prepared:
                     base_ps = p["ps_num"] if p["ps_num"] else f"сч_{invoice_num}"
@@ -1915,7 +1921,7 @@ def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_f
 
 
 # =============================================================================
-# ПРИЛОЖЕНИЕ (ДИНАМИЧЕСКИЙ СПРАВОЧНИК ФИРМ ДЛЯ СПЕЦИФИКАЦИЙ И ЭТИКЕТОК)
+# ПРИЛОЖЕНИЕ (ДИНАМИЧЕСКИЙ СПРАВОЧНИК + ВЫБОР МЕСЯЦА/ГОДА ДЛЯ ВСЕХ ЭТИКЕТОК)
 # =============================================================================
 class SpecBuilderApp(ctk.CTk):
     def __init__(self):
@@ -1938,6 +1944,11 @@ class SpecBuilderApp(ctk.CTk):
         pos_y = max(20, (self.winfo_screenheight() - win_h) // 2 - 20)
         self.geometry(f"{win_w}x{win_h}+{pos_x}+{pos_y}")
         self.minsize(1040, 620)
+
+        now = datetime.now()
+        self.mfg_month_var = ctk.StringVar(value=MONTHS_RU_NOM[now.month])
+        self.mfg_year_var = ctk.StringVar(value=str(now.year))
+        self.year_options = [str(now.year - 1), str(now.year), str(now.year + 1)]
 
         self.all_clients, self.all_calc_folders = [], []
         self.all_label_issued, self.all_label_forms = [], []
@@ -1966,6 +1977,16 @@ class SpecBuilderApp(ctk.CTk):
         self._update_mars_open_form_btn_style()
         self._update_mars_party_preview()
         self._switch_tab("spec")
+
+    def _get_selected_mfg_month_year(self):
+        now = datetime.now()
+        m_name = self.mfg_month_var.get().strip().lower()
+        m_num = MONTHS_RU_NOM.index(m_name) if m_name in MONTHS_RU_NOM[1:] else now.month
+        try:
+            y_num = int(self.mfg_year_var.get().strip())
+        except Exception:
+            y_num = now.year
+        return m_num, y_num
 
     def _load_folders(self):
         try:
@@ -2317,18 +2338,39 @@ class SpecBuilderApp(ctk.CTk):
 
         self.lcard2 = ctk.CTkFrame(self.labels_scroll, corner_radius=12, border_width=1)
         self.lcard2.pack(fill="x", pady=(0, 10))
-        self.lc2_title = ctk.CTkLabel(self.lcard2, text="2. СЧЁТ В 1С ДЛЯ ФОРМИРОВАНИЯ ЭТИКЕТОК", font=ctk.CTkFont(size=12, weight="bold"))
+        self.lc2_title = ctk.CTkLabel(self.lcard2, text="2. СЧЁТ В 1С И ДАТА ИЗГОТОВЛЕНИЯ ЭТИКЕТОК", font=ctk.CTkFont(size=12, weight="bold"))
         self.lc2_title.pack(anchor="w", padx=14, pady=(10, 6))
 
-        self.lbl_inv_caption = ctk.CTkLabel(self.lcard2, text="Номер счёта в 1С (названия, пэсочки и кол-во подтянутся из счёта):", font=ctk.CTkFont(size=12))
-        self.lbl_inv_caption.pack(anchor="w", padx=14, pady=(0, 4))
+        linv_grid = ctk.CTkFrame(self.lcard2, fg_color="transparent")
+        linv_grid.pack(fill="x", padx=14, pady=(0, 10))
+        linv_grid.grid_columnconfigure(0, weight=2)
+        linv_grid.grid_columnconfigure(1, weight=0)
+        linv_grid.grid_columnconfigure(2, weight=0)
+
+        self.lbl_inv_caption = ctk.CTkLabel(linv_grid, text="Номер счёта в 1С:", font=ctk.CTkFont(size=12))
+        self.lbl_inv_caption.grid(row=0, column=0, sticky="w", padx=(0, 10), pady=(0, 4))
+
+        self.lbl_mfg_caption = ctk.CTkLabel(linv_grid, text="Месяц и год изготовления:", font=ctk.CTkFont(size=12))
+        self.lbl_mfg_caption.grid(row=0, column=1, columnspan=2, sticky="w", pady=(0, 4))
 
         self.lbl_inv_var = ctk.StringVar()
         self.lbl_inv_entry = ctk.CTkEntry(
-            self.lcard2, textvariable=self.lbl_inv_var, placeholder_text="например, 711", height=36,
+            linv_grid, textvariable=self.lbl_inv_var, placeholder_text="например, 711", height=36,
             font=ctk.CTkFont(size=14, weight="bold"),
         )
-        self.lbl_inv_entry.pack(fill="x", padx=14, pady=(0, 10))
+        self.lbl_inv_entry.grid(row=1, column=0, sticky="ew", padx=(0, 10))
+
+        self.lbl_month_menu = ctk.CTkOptionMenu(
+            linv_grid, values=MONTHS_RU_NOM[1:], variable=self.mfg_month_var,
+            width=135, height=36, corner_radius=8, font=ctk.CTkFont(size=13, weight="bold"),
+        )
+        self.lbl_month_menu.grid(row=1, column=1, padx=(0, 6))
+
+        self.lbl_year_menu = ctk.CTkOptionMenu(
+            linv_grid, values=self.year_options, variable=self.mfg_year_var,
+            width=88, height=36, corner_radius=8, font=ctk.CTkFont(size=13, weight="bold"),
+        )
+        self.lbl_year_menu.grid(row=1, column=2)
 
         self.lbl_open_form_toggle = ctk.CTkButton(
             self.lcard2, height=44, corner_radius=10, border_width=2,
@@ -2428,18 +2470,39 @@ class SpecBuilderApp(ctk.CTk):
 
         self.mcard2 = ctk.CTkFrame(self.mars_scroll, corner_radius=12, border_width=1)
         self.mcard2.pack(fill="x", pady=(0, 10))
-        self.mc2_title = ctk.CTkLabel(self.mcard2, text="2. СЧЁТ В 1С ДЛЯ ЭТИКЕТОК МАРС", font=ctk.CTkFont(size=12, weight="bold"))
+        self.mc2_title = ctk.CTkLabel(self.mcard2, text="2. СЧЁТ В 1С И ДАТА ИЗГОТОВЛЕНИЯ (МАРС)", font=ctk.CTkFont(size=12, weight="bold"))
         self.mc2_title.pack(anchor="w", padx=14, pady=(10, 6))
 
-        self.mars_inv_caption = ctk.CTkLabel(self.mcard2, text="Номер счёта в 1С (P3:P14 заполнятся автоматически из счёта + толщина меди 35–65):", font=ctk.CTkFont(size=12))
-        self.mars_inv_caption.pack(anchor="w", padx=14, pady=(0, 4))
+        minv_grid = ctk.CTkFrame(self.mcard2, fg_color="transparent")
+        minv_grid.pack(fill="x", padx=14, pady=(0, 10))
+        minv_grid.grid_columnconfigure(0, weight=2)
+        minv_grid.grid_columnconfigure(1, weight=0)
+        minv_grid.grid_columnconfigure(2, weight=0)
+
+        self.mars_inv_caption = ctk.CTkLabel(minv_grid, text="Номер счёта в 1С:", font=ctk.CTkFont(size=12))
+        self.mars_inv_caption.grid(row=0, column=0, sticky="w", padx=(0, 10), pady=(0, 4))
+
+        self.mars_mfg_caption = ctk.CTkLabel(minv_grid, text="Месяц и год изготовления (P12):", font=ctk.CTkFont(size=12))
+        self.mars_mfg_caption.grid(row=0, column=1, columnspan=2, sticky="w", pady=(0, 4))
 
         self.mars_inv_var = ctk.StringVar()
         self.mars_inv_entry = ctk.CTkEntry(
-            self.mcard2, textvariable=self.mars_inv_var, placeholder_text="например, 612", height=36,
+            minv_grid, textvariable=self.mars_inv_var, placeholder_text="например, 612", height=36,
             font=ctk.CTkFont(size=14, weight="bold"),
         )
-        self.mars_inv_entry.pack(fill="x", padx=14, pady=(0, 10))
+        self.mars_inv_entry.grid(row=1, column=0, sticky="ew", padx=(0, 10))
+
+        self.mars_month_menu = ctk.CTkOptionMenu(
+            minv_grid, values=MONTHS_RU_NOM[1:], variable=self.mfg_month_var,
+            width=135, height=36, corner_radius=8, font=ctk.CTkFont(size=13, weight="bold"),
+        )
+        self.mars_month_menu.grid(row=1, column=1, padx=(0, 6))
+
+        self.mars_year_menu = ctk.CTkOptionMenu(
+            minv_grid, values=self.year_options, variable=self.mfg_year_var,
+            width=88, height=36, corner_radius=8, font=ctk.CTkFont(size=13, weight="bold"),
+        )
+        self.mars_year_menu.grid(row=1, column=2)
 
         self.mars_open_form_toggle = ctk.CTkButton(
             self.mcard2, height=44, corner_radius=10, border_width=2,
@@ -3028,11 +3091,18 @@ class SpecBuilderApp(ctk.CTk):
             lbl.configure(text_color=t["text_main"])
         for lbl in (
             self.last_file_lbl, self.lbl_last_party_lbl, self.mars_last_party_lbl,
-            self.lbl_issued_caption, self.lbl_form_caption, self.lbl_inv_caption,
-            self.mars_issued_caption, self.mars_form_caption, self.mars_inv_caption,
+            self.lbl_issued_caption, self.lbl_form_caption, self.lbl_inv_caption, self.lbl_mfg_caption,
+            self.mars_issued_caption, self.mars_form_caption, self.mars_inv_caption, self.mars_mfg_caption,
             self.lbl_spec_num, self.lbl_inv_num,
         ):
             lbl.configure(text_color=t["text_muted"])
+
+        for opt in (self.lbl_month_menu, self.lbl_year_menu, self.mars_month_menu, self.mars_year_menu):
+            opt.configure(
+                fg_color=t["bg_input"], button_color=t["accent"], button_hover_color=t["accent_hover"],
+                text_color=t["text_main"], dropdown_fg_color=t["bg_card"],
+                dropdown_hover_color=t["hover"], dropdown_text_color=t["text_main"],
+            )
 
         for combo in (self.lbl_issued_menu, self.lbl_form_menu, self.mars_issued_menu, self.mars_form_menu):
             combo.configure(
@@ -3183,7 +3253,6 @@ class SpecBuilderApp(ctk.CTk):
         self._set_calc_picker_visible(False)
 
     def _select_label_client(self, form_folder_name: str):
-        """Выбор фирмы во вкладке «Этикетки» напрямую из папки «Форма этикеток»."""
         self.selected_label_client = form_folder_name
         self.lbl_firm_title.configure(text=form_folder_name)
 
@@ -3319,6 +3388,7 @@ class SpecBuilderApp(ctk.CTk):
         issued_file = self.lbl_issued_var.get().strip()
         form_folder = self.lbl_form_var.get().strip()
         use_open = self.lbl_use_open_form
+        mfg_month, mfg_year = self._get_selected_mfg_month_year()
 
         self.lbl_build_btn.configure(state="disabled", text="ФОРМИРУЕМ ЭТИКЕТКИ...")
         self.lbl_clip_btn.configure(state="disabled")
@@ -3331,6 +3401,7 @@ class SpecBuilderApp(ctk.CTk):
                     CFG, client_for_labels, issued_file, form_folder, inv_num,
                     use_open, from_clipboard_only,
                     lambda m: self._set_status(m, self.t["title_accent1"], "labels"),
+                    mfg_month=mfg_month, mfg_year=mfg_year,
                 )
                 self._set_status(f"Готово! Этикеток: {res['count']} шт.", self.t["accent"], "labels")
                 self.after(0, self._update_label_party_preview)
@@ -3354,6 +3425,7 @@ class SpecBuilderApp(ctk.CTk):
         issued_file = self.mars_issued_var.get().strip()
         form_folder = self.mars_form_var.get().strip()
         use_open = self.mars_use_open_form
+        mfg_month, mfg_year = self._get_selected_mfg_month_year()
         client_label = self.selected_client if (self.selected_client and "марс" in self.selected_client.lower()) else "МАРС"
 
         self.mars_build_btn.configure(state="disabled", text="ФОРМИРУЕМ ЭТИКЕТКИ МАРС...")
@@ -3367,6 +3439,7 @@ class SpecBuilderApp(ctk.CTk):
                     CFG, client_label, issued_file, form_folder, inv_num,
                     use_open, from_clipboard_only,
                     lambda m: self._set_status(m, self.t["title_accent1"], "mars"),
+                    mfg_month=mfg_month, mfg_year=mfg_year,
                 )
                 self._set_status(f"Готово! Этикеток Марс: {res['count']} шт.", self.t["accent"], "mars")
                 self.after(0, self._update_mars_party_preview)
