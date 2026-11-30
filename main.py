@@ -241,7 +241,6 @@ def press_vk(vk_code: int):
 
 
 def clear_focused_input():
-    """Надёжно очищает поле ввода в 1С при любой раскладке клавиатуры."""
     press_ctrl_key(0x41)
     time.sleep(0.08)
     press_vk(win32con.VK_BACK)
@@ -1648,6 +1647,12 @@ def write_registry_block(excel, issued_path: str, invoice_num: str, prepared: li
     except Exception:
         pass
 
+    for num_col in (cols["inv"], cols["ps"], cols["qty"], cols["party"]):
+        try:
+            ws.Range(ws.Cells(start_r, num_col), ws.Cells(end_r, num_col)).NumberFormat = "0"
+        except Exception:
+            pass
+
     try:
         blk.Font.Bold = True
         blk.HorizontalAlignment = -4108
@@ -1826,7 +1831,7 @@ def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_f
 
     now = datetime.now()
     today_str = now.strftime("%d.%m.%Y")
-    mfg_date = datetime(now.year, now.month, 1)
+    mfg_date = datetime(now.year, now.month, 15, 12, 0)
 
     prepared = []
     for item in items:
@@ -1882,7 +1887,9 @@ def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_f
                         ws.Range("P8").Value = today_str
                         ws.Range("P9").Value = p["file_name"]
                         ws.Range("P10").Value = str(p["ps_num"])
+                        ws.Range("P11").Value = ""
                         ws.Range("P12").Value = mfg_date
+                        ws.Range("P13").Value = ""
                         ws.Range("P14").Value = round(random.uniform(35.0, 65.0), 1)
                         wb.Save()
                     finally:
@@ -1908,7 +1915,7 @@ def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_f
 
 
 # =============================================================================
-# ПРИЛОЖЕНИЕ (СПЕЦИФИКАЦИЯ + ЭТИКЕТКИ + ЭТИКЕТКИ МАРС + РАЗДЕЛЬНАЯ ИСТОРИЯ)
+# ПРИЛОЖЕНИЕ (ОБНОВЛЁННЫЙ СТИЛЬНЫЙ ИНТЕРФЕЙС ЛЕВОЙ И ПРАВОЙ ПАНЕЛЕЙ)
 # =============================================================================
 class SpecBuilderApp(ctk.CTk):
     def __init__(self):
@@ -1926,11 +1933,11 @@ class SpecBuilderApp(ctk.CTk):
         ctk.set_default_color_theme("green")
 
         self.title(f'{CFG["company_name"]} — Сборка спецификаций и этикеток')
-        win_w, win_h = 1160, 660
+        win_w, win_h = 1200, 675
         pos_x = max(20, (self.winfo_screenwidth() - win_w) // 2)
         pos_y = max(20, (self.winfo_screenheight() - win_h) // 2 - 20)
         self.geometry(f"{win_w}x{win_h}+{pos_x}+{pos_y}")
-        self.minsize(1000, 600)
+        self.minsize(1040, 620)
 
         self.all_clients, self.all_calc_folders = [], []
         self.all_label_issued, self.all_label_forms = [], []
@@ -2013,17 +2020,17 @@ class SpecBuilderApp(ctk.CTk):
         self.grid_rowconfigure(1, weight=1)
 
         # === ШАПКА ===
-        self.header = ctk.CTkFrame(self, height=58, corner_radius=0, border_width=1)
+        self.header = ctk.CTkFrame(self, height=60, corner_radius=0, border_width=1)
         self.header.grid(row=0, column=0, columnspan=3, sticky="ew")
         self.header.grid_columnconfigure(1, weight=1)
 
         brand_frame = ctk.CTkFrame(self.header, fg_color="transparent")
         brand_frame.grid(row=0, column=0, padx=16, pady=8, sticky="w")
         self.logo_badge = ctk.CTkLabel(
-            brand_frame, text="ПП", width=38, height=38, corner_radius=10,
+            brand_frame, text="ПП", width=40, height=40, corner_radius=12,
             font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
         )
-        self.logo_badge.pack(side="left", padx=(0, 10))
+        self.logo_badge.pack(side="left", padx=(0, 12))
 
         title_box = ctk.CTkFrame(brand_frame, fg_color="transparent")
         title_box.pack(side="left")
@@ -2041,90 +2048,102 @@ class SpecBuilderApp(ctk.CTk):
 
         self.theme_menu = ctk.CTkOptionMenu(
             right_header, values=list(THEMES.keys()), command=self._on_theme_change,
-            width=170, height=32, corner_radius=8, font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            width=170, height=34, corner_radius=10, font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
         )
         self.theme_menu.set(self.current_theme_name)
         self.theme_menu.pack(side="left", padx=(0, 10))
 
-        self.user_badge = ctk.CTkFrame(right_header, corner_radius=10, border_width=1)
+        self.user_badge = ctk.CTkFrame(right_header, corner_radius=12, border_width=1)
         self.user_badge.pack(side="left")
         self.user_dot = ctk.CTkLabel(self.user_badge, text="●", font=ctk.CTkFont(size=12))
-        self.user_dot.pack(side="left", padx=(10, 6), pady=6)
+        self.user_dot.pack(side="left", padx=(12, 6), pady=6)
         self.user_lbl = ctk.CTkLabel(
             self.user_badge, text=CFG["employee_name"], font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold")
         )
-        self.user_lbl.pack(side="left", padx=(0, 12), pady=6)
+        self.user_lbl.pack(side="left", padx=(0, 14), pady=6)
 
-        # === ЛЕВОЕ МЕНЮ ===
-        self.left_nav = ctk.CTkFrame(self, width=196, corner_radius=0, border_width=1)
+        # === ЛЕВОЕ МЕНЮ (КАРТОЧКИ РАЗДЕЛОВ + БЫСТРЫЕ ПАПКИ + КАПСУЛА СТАТУСА) ===
+        self.left_nav = ctk.CTkFrame(self, width=216, corner_radius=0, border_width=1)
         self.left_nav.grid(row=1, column=0, sticky="ns")
         self.left_nav.grid_propagate(False)
 
-        self.nav_title = ctk.CTkLabel(self.left_nav, text="РАЗДЕЛЫ", font=ctk.CTkFont(size=11, weight="bold"))
-        self.nav_title.pack(anchor="w", padx=16, pady=(14, 6))
+        # Карточка «РАЗДЕЛЫ»
+        self.nav_sections_card = ctk.CTkFrame(self.left_nav, corner_radius=12, border_width=1)
+        self.nav_sections_card.pack(fill="x", padx=10, pady=(12, 8))
+
+        self.nav_title = ctk.CTkLabel(self.nav_sections_card, text="РАЗДЕЛЫ", font=ctk.CTkFont(size=10, weight="bold"))
+        self.nav_title.pack(anchor="w", padx=12, pady=(8, 4))
 
         self.nav_active_btn = ctk.CTkButton(
-            self.left_nav, text="📄  Спецификация", anchor="w", height=36, corner_radius=10,
+            self.nav_sections_card, text="📄  Спецификация", anchor="w", height=36, corner_radius=10,
             font=ctk.CTkFont(size=13, weight="bold"), command=lambda: self._switch_tab("spec"),
         )
-        self.nav_active_btn.pack(fill="x", padx=12, pady=3)
+        self.nav_active_btn.pack(fill="x", padx=8, pady=3)
 
         self.nav_labels_btn = ctk.CTkButton(
-            self.left_nav, text="🏷️  Этикетки", anchor="w", height=36, corner_radius=10,
+            self.nav_sections_card, text="🏷️  Этикетки", anchor="w", height=36, corner_radius=10,
             font=ctk.CTkFont(size=13), command=lambda: self._switch_tab("labels"),
         )
-        self.nav_labels_btn.pack(fill="x", padx=12, pady=3)
+        self.nav_labels_btn.pack(fill="x", padx=8, pady=3)
 
         self.nav_mars_btn = ctk.CTkButton(
-            self.left_nav, text="🚀  Этикетки Марс", anchor="w", height=36, corner_radius=10,
+            self.nav_sections_card, text="🚀  Этикетки Марс", anchor="w", height=36, corner_radius=10,
             font=ctk.CTkFont(size=13), command=lambda: self._switch_tab("labels_mars"),
         )
-        self.nav_mars_btn.pack(fill="x", padx=12, pady=3)
+        self.nav_mars_btn.pack(fill="x", padx=8, pady=3)
 
         self.nav_history_btn = ctk.CTkButton(
-            self.left_nav, text="🕒  История по дням", anchor="w", height=36, corner_radius=10,
+            self.nav_sections_card, text="🕒  История по дням", anchor="w", height=36, corner_radius=10,
             font=ctk.CTkFont(size=13), command=lambda: self._switch_tab("history"),
         )
-        self.nav_history_btn.pack(fill="x", padx=12, pady=3)
+        self.nav_history_btn.pack(fill="x", padx=8, pady=(3, 8))
 
-        self.nav_folders_title = ctk.CTkLabel(self.left_nav, text="ПАПКИ", font=ctk.CTkFont(size=11, weight="bold"))
-        self.nav_folders_title.pack(anchor="w", padx=16, pady=(10, 4))
+        # Карточка «БЫСТРЫЕ ПАПКИ»
+        self.nav_folders_card = ctk.CTkFrame(self.left_nav, corner_radius=12, border_width=1)
+        self.nav_folders_card.pack(fill="x", padx=10, pady=(0, 8))
+
+        self.nav_folders_title = ctk.CTkLabel(self.nav_folders_card, text="БЫСТРЫЕ ПАПКИ", font=ctk.CTkFont(size=10, weight="bold"))
+        self.nav_folders_title.pack(anchor="w", padx=12, pady=(8, 4))
 
         self.nav_spec_btn = ctk.CTkButton(
-            self.left_nav, text="📁  Папка Спец.", anchor="w", height=30, fg_color="transparent",
+            self.nav_folders_card, text="📁  Папка Спец.", anchor="w", height=30, corner_radius=8, border_width=1,
             font=ctk.CTkFont(size=12), command=self._open_selected_spec_folder,
         )
-        self.nav_spec_btn.pack(fill="x", padx=12, pady=2)
+        self.nav_spec_btn.pack(fill="x", padx=8, pady=2)
 
         self.nav_calc_btn = ctk.CTkButton(
-            self.left_nav, text="📊  Папка Расчёты", anchor="w", height=30, fg_color="transparent",
+            self.nav_folders_card, text="📊  Папка Расчёты", anchor="w", height=30, corner_radius=8, border_width=1,
             font=ctk.CTkFont(size=12), command=self._open_selected_calc_folder,
         )
-        self.nav_calc_btn.pack(fill="x", padx=12, pady=2)
+        self.nav_calc_btn.pack(fill="x", padx=8, pady=2)
 
         self.nav_label_issued_btn = ctk.CTkButton(
-            self.left_nav, text="📂  Выданные этикетки", anchor="w", height=30, fg_color="transparent",
+            self.nav_folders_card, text="📂  Выданные этикетки", anchor="w", height=30, corner_radius=8, border_width=1,
             font=ctk.CTkFont(size=12), command=self._open_label_issued_root,
         )
-        self.nav_label_issued_btn.pack(fill="x", padx=12, pady=2)
+        self.nav_label_issued_btn.pack(fill="x", padx=8, pady=2)
 
         self.nav_label_forms_btn = ctk.CTkButton(
-            self.left_nav, text="🗂️  Форма этикеток", anchor="w", height=30, fg_color="transparent",
+            self.nav_folders_card, text="🗂️  Форма этикеток", anchor="w", height=30, corner_radius=8, border_width=1,
             font=ctk.CTkFont(size=12), command=self._open_selected_label_form_folder,
         )
-        self.nav_label_forms_btn.pack(fill="x", padx=12, pady=2)
+        self.nav_label_forms_btn.pack(fill="x", padx=8, pady=(2, 8))
 
+        # Кнопка «Обновить списки»
         self.nav_reload_btn = ctk.CTkButton(
-            self.left_nav, text="🔄  Обновить списки", anchor="w", height=30, fg_color="transparent",
-            font=ctk.CTkFont(size=12), command=self._reload_all_folders,
+            self.left_nav, text="🔄  Обновить списки", height=34, corner_radius=10, border_width=1,
+            font=ctk.CTkFont(size=12, weight="bold"), command=self._reload_all_folders,
         )
-        self.nav_reload_btn.pack(fill="x", padx=12, pady=(8, 4))
+        self.nav_reload_btn.pack(fill="x", padx=10, pady=(2, 6))
 
+        # Капсула статуса внизу
+        self.status_card = ctk.CTkFrame(self.left_nav, corner_radius=10, border_width=1)
+        self.status_card.pack(side="bottom", fill="x", padx=10, pady=10)
         self.status_badge = ctk.CTkLabel(
-            self.left_nav, text="● Готов к работе", font=ctk.CTkFont(size=12, weight="bold"),
-            wraplength=165, justify="left",
+            self.status_card, text="● Готов к работе", font=ctk.CTkFont(size=11, weight="bold"),
+            wraplength=176, justify="left",
         )
-        self.status_badge.pack(side="bottom", anchor="w", padx=14, pady=10)
+        self.status_badge.pack(anchor="w", padx=10, pady=8)
 
         # === ЦЕНТРАЛЬНАЯ КОЛОНКА 1: «СПЕЦИФИКАЦИЯ» ===
         self.center_container = ctk.CTkFrame(self, fg_color="transparent")
@@ -2514,23 +2533,48 @@ class SpecBuilderApp(ctk.CTk):
         self.hist_scroll = ctk.CTkScrollableFrame(self.history_container, corner_radius=12, border_width=1)
         self.hist_scroll.grid(row=1, column=0, sticky="nsew")
 
-        # === ПРАВАЯ ПАНЕЛЬ ===
-        self.right_panel = ctk.CTkFrame(self, width=290, corner_radius=0, border_width=1)
+        # === ПРАВАЯ ПАНЕЛЬ (ОБНОВЛЁННЫЙ СПРАВОЧНИК ФИРМ С БЕЙДЖЕМ И КНОПКОЙ СБРОСА) ===
+        self.right_panel = ctk.CTkFrame(self, width=306, corner_radius=0, border_width=1)
         self.right_panel.grid(row=1, column=2, sticky="ns")
         self.right_panel.grid_propagate(False)
 
+        self.firms_top_card = ctk.CTkFrame(self.right_panel, corner_radius=12, border_width=1)
+        self.firms_top_card.pack(fill="x", padx=10, pady=(12, 8))
+
+        firms_hdr_row = ctk.CTkFrame(self.firms_top_card, fg_color="transparent")
+        firms_hdr_row.pack(fill="x", padx=12, pady=(10, 6))
+
         self.firms_header_lbl = ctk.CTkLabel(
-            self.right_panel, text=f"Справочник фирм ({len(self.all_clients)})", font=ctk.CTkFont(size=13, weight="bold")
+            firms_hdr_row, text="🏢  Справочник фирм", font=ctk.CTkFont(size=13, weight="bold")
         )
-        self.firms_header_lbl.pack(anchor="w", padx=14, pady=(12, 6))
+        self.firms_header_lbl.pack(side="left")
+
+        self.firms_count_badge = ctk.CTkLabel(
+            firms_hdr_row, text=str(len(self.all_clients)), width=38, height=22, corner_radius=10,
+            font=ctk.CTkFont(size=11, weight="bold"),
+        )
+        self.firms_count_badge.pack(side="right")
+
+        search_row = ctk.CTkFrame(self.firms_top_card, fg_color="transparent")
+        search_row.pack(fill="x", padx=10, pady=(0, 10))
+        search_row.grid_columnconfigure(0, weight=1)
 
         self.search_var = ctk.StringVar()
         self.search_var.trace_add("write", lambda *_: self._render_client_list(self.search_var.get()))
-        self.search_entry = ctk.CTkEntry(self.right_panel, textvariable=self.search_var, placeholder_text="🔍 Поиск фирмы...", height=34)
-        self.search_entry.pack(fill="x", padx=14, pady=(0, 8))
+        self.search_entry = ctk.CTkEntry(
+            search_row, textvariable=self.search_var, placeholder_text="🔍 Поиск фирмы...",
+            height=34, corner_radius=10,
+        )
+        self.search_entry.grid(row=0, column=0, sticky="ew", padx=(0, 6))
 
-        self.clients_scroll = ctk.CTkScrollableFrame(self.right_panel, fg_color="transparent")
-        self.clients_scroll.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.search_clear_btn = ctk.CTkButton(
+            search_row, text="✕", width=34, height=34, corner_radius=10, border_width=1,
+            font=ctk.CTkFont(size=12, weight="bold"), command=lambda: self.search_var.set(""),
+        )
+        self.search_clear_btn.grid(row=0, column=1)
+
+        self.clients_scroll = ctk.CTkScrollableFrame(self.right_panel, corner_radius=12, border_width=1)
+        self.clients_scroll.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
     # =========================================================================
     # НАВИГАЦИЯ И ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК
@@ -2541,16 +2585,17 @@ class SpecBuilderApp(ctk.CTk):
         for cont in (self.center_container, self.labels_container, self.mars_container, self.history_container):
             cont.grid_forget()
 
-        nav_map = {
-            "spec": self.nav_active_btn,
-            "labels": self.nav_labels_btn,
-            "labels_mars": self.nav_mars_btn,
-            "history": self.nav_history_btn,
-        }
+        nav_items = [
+            ("spec", self.nav_active_btn, "📄  Спецификация"),
+            ("labels", self.nav_labels_btn, "🏷️  Этикетки"),
+            ("labels_mars", self.nav_mars_btn, "🚀  Этикетки Марс"),
+            ("history", self.nav_history_btn, "🕒  История по дням"),
+        ]
         neon = t.get("neon_border", t["accent"])
-        for key, btn in nav_map.items():
+        for key, btn, base_text in nav_items:
             if key == tab_name:
                 btn.configure(
+                    text=f"▸ {base_text}",
                     fg_color=t["sel_bg"],
                     border_width=2,
                     border_color=neon,
@@ -2559,6 +2604,7 @@ class SpecBuilderApp(ctk.CTk):
                 )
             else:
                 btn.configure(
+                    text=base_text,
                     fg_color="transparent",
                     border_width=0,
                     text_color=t["text_main"],
@@ -2916,18 +2962,30 @@ class SpecBuilderApp(ctk.CTk):
         self.user_badge.configure(fg_color=t["badge_bg"], border_color=t["border"])
         self.user_dot.configure(text_color=t["accent"])
         self.user_lbl.configure(text_color=t["text_main"])
+
+        # Левая панель
         self.left_nav.configure(fg_color=t["bg_sidebar"], border_color=t["border"])
+        self.nav_sections_card.configure(fg_color=t["bg_card"], border_color=t["border"])
+        self.nav_folders_card.configure(fg_color=t["bg_card"], border_color=t["border"])
         self.nav_title.configure(text_color=t.get("neon_border", t["accent"]))
-        self.nav_folders_title.configure(text_color=t["text_muted"])
+        self.nav_folders_title.configure(text_color=t["title_accent2"])
         for btn in (self.nav_active_btn, self.nav_labels_btn, self.nav_mars_btn, self.nav_history_btn):
             btn.configure(hover_color=t["hover"])
         self._switch_tab(self.active_tab)
 
         for fbtn in (self.nav_spec_btn, self.nav_calc_btn, self.nav_label_issued_btn, self.nav_label_forms_btn):
-            fbtn.configure(hover_color=t["hover"], text_color=t["text_main"])
-        self.nav_reload_btn.configure(hover_color=t["hover"], text_color=t["text_muted"])
+            fbtn.configure(
+                fg_color=t["bg_input"], hover_color=t["hover"],
+                border_color=t["border"], text_color=t["text_main"],
+            )
+        self.nav_reload_btn.configure(
+            fg_color=t["badge_bg"], hover_color=t["hover"],
+            border_color=t["border"], text_color=t["text_main"],
+        )
+        self.status_card.configure(fg_color=t["bg_input"], border_color=t["border"])
         self.status_badge.configure(text_color=t["accent"])
 
+        # Центр
         for sc in (self.center, self.labels_scroll, self.mars_scroll):
             sc.configure(fg_color=t["bg_app"])
         for card in (
@@ -2999,8 +3057,17 @@ class SpecBuilderApp(ctk.CTk):
             box.configure(fg_color=t["bg_input"], border_color=t["border"], text_color=t["text_main"])
         for btn in (self.build_btn, self.lbl_build_btn, self.mars_build_btn):
             btn.configure(fg_color=t["accent"], hover_color=t["accent_hover"], text_color=t["accent_text"])
+
+        # Правая панель
         self.right_panel.configure(fg_color=t["bg_sidebar"], border_color=t["border"])
+        self.firms_top_card.configure(fg_color=t["bg_card"], border_color=t["border"])
         self.firms_header_lbl.configure(text_color=t["title_accent1"])
+        self.firms_count_badge.configure(fg_color=t["sel_bg"], text_color=t.get("neon_border", t["accent"]))
+        self.search_clear_btn.configure(
+            fg_color=t["bg_input"], hover_color=t["hover"],
+            border_color=t["border"], text_color=t["text_muted"],
+        )
+        self.clients_scroll.configure(fg_color=t["bg_card"], border_color=t["border"])
 
     def _append_log(self, msg: str):
         ts = datetime.now().strftime("%H:%M:%S")
@@ -3032,20 +3099,27 @@ class SpecBuilderApp(ctk.CTk):
             widget.destroy()
         self.client_buttons.clear()
         t = self.t
+        neon = t.get("neon_border", t["accent"])
         q = query.strip().lower()
         filtered = [c for c in self.all_clients if q in c.lower()]
-        self.firms_header_lbl.configure(text=f"Справочник фирм ({len(filtered)})")
+        self.firms_count_badge.configure(text=str(len(filtered)))
         for name in filtered:
             is_sel = name == self.selected_client
             btn = ctk.CTkButton(
-                self.clients_scroll, text=name, anchor="w", height=32, corner_radius=8,
-                fg_color=t["sel_bg"] if is_sel else t["bg_card"], hover_color=t["hover"],
-                border_width=1, border_color=t["accent"] if is_sel else t["border"],
-                text_color=t["sel_text"] if is_sel else t["text_main"],
+                self.clients_scroll,
+                text=(f"●  {name}" if is_sel else name),
+                anchor="w",
+                height=34,
+                corner_radius=10,
+                fg_color=t["sel_bg"] if is_sel else t["bg_input"],
+                hover_color=t["hover"],
+                border_width=2 if is_sel else 1,
+                border_color=neon if is_sel else t["border"],
+                text_color=neon if is_sel else t["text_main"],
                 font=ctk.CTkFont(size=12, weight="bold" if is_sel else "normal"),
                 command=lambda n=name: self._select_client(n),
             )
-            btn.pack(fill="x", pady=2, padx=4)
+            btn.pack(fill="x", pady=3, padx=4)
             self.client_buttons[name] = btn
 
     def _render_calc_list(self, query: str):
@@ -3107,12 +3181,15 @@ class SpecBuilderApp(ctk.CTk):
         self.lbl_firm_title.configure(text=client_name)
 
         t = self.t
+        neon = t.get("neon_border", t["accent"])
         for name, btn in self.client_buttons.items():
             is_sel = name == client_name
             btn.configure(
-                fg_color=t["sel_bg"] if is_sel else t["bg_card"],
-                border_color=t["accent"] if is_sel else t["border"],
-                text_color=t["sel_text"] if is_sel else t["text_main"],
+                text=(f"●  {name}" if is_sel else name),
+                fg_color=t["sel_bg"] if is_sel else t["bg_input"],
+                border_width=2 if is_sel else 1,
+                border_color=neon if is_sel else t["border"],
+                text_color=neon if is_sel else t["text_main"],
                 font=ctk.CTkFont(size=12, weight="bold" if is_sel else "normal"),
             )
 
