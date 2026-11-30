@@ -240,6 +240,19 @@ def press_vk(vk_code: int):
     win32api.keybd_event(vk_code, 0, win32con.KEYEVENTF_KEYUP, 0)
 
 
+def clear_focused_input():
+    """Надёжно очищает поле ввода в 1С при любой раскладке клавиатуры."""
+    press_ctrl_key(0x41)
+    time.sleep(0.08)
+    press_vk(win32con.VK_BACK)
+    time.sleep(0.05)
+    press_vk(win32con.VK_END)
+    time.sleep(0.05)
+    for _ in range(25):
+        press_vk(win32con.VK_BACK)
+    time.sleep(0.1)
+
+
 def get_clipboard_text() -> str:
     for _ in range(5):
         try:
@@ -546,12 +559,21 @@ def has_exact_invoice_doc_open(win_1c, invoice_number: str) -> bool:
                 continue
             if txt == "провести и закрыть":
                 has_doc_toolbar = True
-            if win_rect.top + 48 < r.top < win_rect.top + 220:
+            if win_rect.top + 25 < r.top < win_rect.top + 320:
                 if ("счет покупателю" in txt and num_pat.search(txt)) or txt == full_num:
                     has_matching_header = True
     except Exception:
         pass
     return has_doc_toolbar and has_matching_header
+
+
+def wait_for_invoice_doc_open(win_1c, invoice_number: str, timeout: float = 5.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if has_exact_invoice_doc_open(win_1c, invoice_number):
+            return True
+        time.sleep(0.5)
+    return False
 
 
 def has_open_print_form(win_1c) -> bool:
@@ -782,23 +804,21 @@ def focus_list_search_box_and_filter(win_1c, search_query: str, log_cb):
         log_cb(f"Вводим «{search_query}» в поле поиска справа...")
         search_edit.click_input()
         time.sleep(0.3)
-        press_ctrl_key(0x41)
-        time.sleep(0.1)
-        press_vk(win32con.VK_BACK)
-        time.sleep(0.15)
+        clear_focused_input()
         type_unicode_text(search_query)
         time.sleep(0.35)
         press_vk(win32con.VK_RETURN)
-        time.sleep(2.2)
+        time.sleep(2.5)
         return toolbar_bottom, False
 
     log_cb(f"Вводим «{search_query}» через Ctrl+F...")
     press_ctrl_key(0x46)
     time.sleep(0.9)
+    clear_focused_input()
     type_unicode_text(search_query)
     time.sleep(0.35)
     press_vk(win32con.VK_RETURN)
-    time.sleep(2.2)
+    time.sleep(2.5)
     return toolbar_bottom, True
 
 
@@ -822,8 +842,7 @@ def open_filtered_invoice_row(win_1c, invoice_number: str, toolbar_bottom, used_
             if pattern.search(txt):
                 log_cb(f"Найдена строка «{txt}» — открываем...")
                 el.double_click_input()
-                time.sleep(2.0)
-                if has_exact_invoice_doc_open(win_1c, invoice_number):
+                if wait_for_invoice_doc_open(win_1c, invoice_number, timeout=5.0):
                     return True
     except Exception:
         pass
@@ -831,16 +850,14 @@ def open_filtered_invoice_row(win_1c, invoice_number: str, toolbar_bottom, used_
     if used_ctrl_f:
         log_cb("Открываем найденную строку (Enter)...")
         press_vk(win32con.VK_RETURN)
-        time.sleep(2.0)
-        if has_exact_invoice_doc_open(win_1c, invoice_number):
+        if wait_for_invoice_doc_open(win_1c, invoice_number, timeout=4.0):
             return True
 
     log_cb("Переходим в таблицу списка (↓ → Enter)...")
     press_vk(win32con.VK_DOWN)
     time.sleep(0.4)
     press_vk(win32con.VK_RETURN)
-    time.sleep(2.0)
-    if has_exact_invoice_doc_open(win_1c, invoice_number):
+    if wait_for_invoice_doc_open(win_1c, invoice_number, timeout=4.0):
         return True
 
     try:
@@ -851,18 +868,16 @@ def open_filtered_invoice_row(win_1c, invoice_number: str, toolbar_bottom, used_
                     abs_x = r.left + min(180, r.width() // 4)
                     for offset_y in (42, 58, 30):
                         mouse.double_click(coords=(abs_x, r.top + offset_y))
-                        time.sleep(2.0)
-                        if has_exact_invoice_doc_open(win_1c, invoice_number):
+                        if wait_for_invoice_doc_open(win_1c, invoice_number, timeout=3.5):
                             return True
     except Exception:
         pass
 
     base_y = toolbar_bottom if toolbar_bottom else (win_rect.top + int(win_rect.height() * 0.14))
     abs_x = win_rect.left + int(win_rect.width() * 0.22)
-    for dy in (65, 90, 115):
+    for dy in (72, 95, 118):
         mouse.double_click(coords=(abs_x, base_y + dy))
-        time.sleep(2.0)
-        if has_exact_invoice_doc_open(win_1c, invoice_number):
+        if wait_for_invoice_doc_open(win_1c, invoice_number, timeout=3.5):
             return True
     return False
 
@@ -980,19 +995,28 @@ def grab_text_from_1c_print_form(cfg: dict, invoice_number: str, use_open_form: 
 
     if not use_open_form:
         if not has_exact_invoice_doc_open(win_1c, invoice_number):
-            log_cb("Переходим в «Счета покупателям»...")
-            if not click_1c_element_by_name(win_1c, "Счета покупателям", timeout=2.5, exact_only=True):
-                if click_1c_element_by_name(win_1c, "Продажи", timeout=8.0, exact_only=True):
-                    time.sleep(0.9)
-                    click_1c_element_by_name(win_1c, "Счета покупателям", timeout=6.0)
-            time.sleep(1.5)
+            if switch_to_open_invoice_tab(win_1c, invoice_number) and wait_for_invoice_doc_open(win_1c, invoice_number, timeout=2.5):
+                log_cb("Переключились на уже открытую вкладку счёта в 1С.")
+            else:
+                log_cb("Переходим в «Счета покупателям»...")
+                if not click_1c_element_by_name(win_1c, "Счета покупателям", timeout=2.5, exact_only=True):
+                    if click_1c_element_by_name(win_1c, "Продажи", timeout=8.0, exact_only=True):
+                        time.sleep(0.9)
+                        click_1c_element_by_name(win_1c, "Счета покупателям", timeout=6.0)
+                time.sleep(1.5)
 
-            full_search = format_1c_invoice_search(invoice_number)
-            toolbar_bottom, used_ctrl_f = focus_list_search_box_and_filter(win_1c, full_search, log_cb)
+                full_search = format_1c_invoice_search(invoice_number)
+                toolbar_bottom, used_ctrl_f = focus_list_search_box_and_filter(win_1c, full_search, log_cb)
+                opened = open_filtered_invoice_row(win_1c, invoice_number, toolbar_bottom, used_ctrl_f, log_cb)
 
-            if not open_filtered_invoice_row(win_1c, invoice_number, toolbar_bottom, used_ctrl_f, log_cb):
-                raise RuntimeError(f"В списке «Счета покупателям» не удалось открыть счёт {full_search}.")
-            time.sleep(1.0)
+                if not opened and full_search != str(invoice_number).strip():
+                    log_cb(f"Пробуем найти счёт по короткому номеру «{invoice_number}»...")
+                    toolbar_bottom, used_ctrl_f = focus_list_search_box_and_filter(win_1c, str(invoice_number).strip(), log_cb)
+                    opened = open_filtered_invoice_row(win_1c, invoice_number, toolbar_bottom, used_ctrl_f, log_cb)
+
+                if not opened:
+                    raise RuntimeError(f"В списке «Счета покупателям» не удалось открыть счёт {full_search}.")
+                time.sleep(1.0)
 
         if need_extras:
             extras = grab_doc_extras_from_open_invoice(win_1c, log_cb)
