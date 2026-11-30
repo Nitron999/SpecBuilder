@@ -18,6 +18,7 @@ import win32api
 import win32clipboard
 import win32com.client
 import win32con
+import win32timezone
 import xlrd
 from num2words import num2words
 from pywinauto import Desktop, mouse
@@ -35,6 +36,7 @@ CFG = {
     "calc_root": r"\\Fs01\obmen\РАСЧЕТЫ",
     "label_forms_root": r"\\fs01\obmen\Качество\Форма этикеток",
     "label_issued_root": r"\\Fs01\obmen\Качество\Выданные этикетки",
+    "mars_default_form_folder": "МАРС новый вариант",
     "folder_mapping": {"Электроприбор": "Elektropribor_K"},
 }
 
@@ -140,7 +142,7 @@ def load_user_settings() -> dict:
         "label_issued_mapping": {},
         "label_forms_mapping": {},
         "mars_issued_file": "",
-        "mars_form_folder": "",
+        "mars_form_folder": CFG["mars_default_form_folder"],
     }
 
 
@@ -1574,7 +1576,6 @@ def update_word_label_paragraph(para, designation: str, file_name: str, ps_num: 
 
 
 def write_registry_block(excel, issued_path: str, invoice_num: str, prepared: list, today_str: str, log_cb):
-    """Записывает блок счёта в реестр «Выданные этикетки» (жирный, по центру, плотная рамка). Возвращает (first_party, last_party)."""
     log_cb(f"Обновляем реестр «{os.path.basename(issued_path)}»...")
     excel.Visible = True
     wb = excel.Workbooks.Open(issued_path)
@@ -1773,11 +1774,6 @@ def build_labels(cfg: dict, client_name: str, issued_file_name: str, form_folder
 
 def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_folder_name: str,
                       invoice_num: str, use_open_form: bool, from_clipboard_only: bool, log_cb) -> dict:
-    """
-    Сборка «Этикетки Марс» (Протокол ПСИ + Этикетка в Excel по шаблону с блоком P3:P14):
-      1) Дописывает позиции в реестр «Выданные этикетки».
-      2) На каждую позицию копирует шаблон Excel -> '<PS> -<№ партии>.xlsx' и заполняет P3:P14.
-    """
     issued_path = (
         os.path.join(cfg["label_issued_root"], issued_file_name)
         if issued_file_name and issued_file_name != "(не выбрана)" else ""
@@ -1977,11 +1973,14 @@ class SpecBuilderApp(ctk.CTk):
         else:
             self.selected_mars_issued = guess_best_entry("МАРС", self.all_label_issued, {})
 
+        default_mars_folder = CFG.get("mars_default_form_folder", "МАРС новый вариант")
         saved_form = self.user_settings.get("mars_form_folder", "")
-        if saved_form and saved_form in self.all_label_forms:
+        if saved_form and saved_form in self.all_label_forms and "стары" not in saved_form.lower():
             self.selected_mars_form = saved_form
+        elif default_mars_folder in self.all_label_forms:
+            self.selected_mars_form = default_mars_folder
         else:
-            self.selected_mars_form = guess_best_entry("МАРС", self.all_label_forms, {})
+            self.selected_mars_form = guess_best_entry(default_mars_folder, self.all_label_forms, {})
 
     def _build_layout(self):
         self.grid_columnconfigure(0, weight=0)
