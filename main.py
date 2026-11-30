@@ -32,12 +32,19 @@ CFG = {
     "1c_base_args": 'ENTERPRISE /S"DB01\\pp_buh_new" /N"МамонтоваЛД" /P"mamon123"',
     "specs_root": r"\\Fs01\obmen\ВП\Спецификации 2019 Новая форма",
     "calc_root": r"\\Fs01\obmen\РАСЧЕТЫ",
+    "label_forms_root": r"\\fs01\obmen\Качество\Форма этикеток",
+    "label_issued_root": r"\\Fs01\obmen\Качество\Выданные этикетки",
     "folder_mapping": {"Электроприбор": "Elektropribor_K"},
 }
 
 SETTINGS_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "SpecBuilder")
 SETTINGS_FILE = os.path.join(SETTINGS_DIR, "settings.json")
 HISTORY_FILE = os.path.join(SETTINGS_DIR, "history.json")
+
+MONTHS_RU_NOM = [
+    "", "январь", "февраль", "март", "апрель", "май", "июнь",
+    "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь",
+]
 
 
 # =============================================================================
@@ -126,7 +133,12 @@ def load_user_settings() -> dict:
                     return data
     except Exception:
         pass
-    return {"theme": "Тёмная ночь", "folder_mapping": dict(CFG["folder_mapping"])}
+    return {
+        "theme": "Тёмная ночь",
+        "folder_mapping": dict(CFG["folder_mapping"]),
+        "label_issued_mapping": {},
+        "label_forms_mapping": {},
+    }
 
 
 def save_user_settings(data: dict):
@@ -150,9 +162,10 @@ def load_history() -> list:
     return []
 
 
-def append_history_entry(client: str, spec_num: int, invoice_num: str, filepath: str):
+def append_history_entry(client: str, spec_num, invoice_num: str, filepath: str, kind: str = "spec"):
     now = datetime.now()
     entry = {
+        "kind": kind,
         "date": now.strftime("%d.%m.%Y"),
         "time": now.strftime("%H:%M:%S"),
         "client": client,
@@ -262,7 +275,7 @@ def clear_clipboard():
 
 
 # =============================================================================
-# ТРАНСЛИТЕРАЦИЯ И АВТОПОДБОР ПАПКИ В «РАСЧЕТЫ»
+# ТРАНСЛИТЕРАЦИЯ И АВТОПОДБОР ПАПОК/ФАЙЛОВ
 # =============================================================================
 TRANSLIT_MAP = {
     "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e",
@@ -292,13 +305,14 @@ def normalize_raw(text: str) -> str:
     return re.sub(r"[^a-zа-я0-9]+", "", text.lower().replace("ё", "е"))
 
 
-def score_folder_match(client_name: str, folder_name: str) -> float:
-    c_raw, f_raw = normalize_raw(client_name), normalize_raw(folder_name)
+def score_folder_match(client_name: str, candidate_name: str) -> float:
+    base = os.path.splitext(candidate_name)[0]
+    c_raw, f_raw = normalize_raw(client_name), normalize_raw(base)
     if not c_raw or not f_raw:
         return 0.0
     if c_raw == f_raw:
         return 1.0
-    c_lat, f_lat = normalize_latin(client_name), normalize_latin(folder_name)
+    c_lat, f_lat = normalize_latin(client_name), normalize_latin(base)
     if not c_lat or not f_lat:
         return 0.0
     if c_lat == f_lat:
@@ -314,16 +328,20 @@ def score_folder_match(client_name: str, folder_name: str) -> float:
     return SequenceMatcher(None, c_lat, f_lat).ratio()
 
 
-def guess_calc_folder(client_name: str, calc_folders: list, mapping: dict) -> str:
-    mapped = mapping.get(client_name) or CFG.get("folder_mapping", {}).get(client_name)
-    if mapped and mapped in calc_folders:
+def guess_best_entry(client_name: str, entries: list, mapping: dict, fallback_map: dict = None) -> str:
+    mapped = mapping.get(client_name) or (fallback_map or {}).get(client_name)
+    if mapped and mapped in entries:
         return mapped
-    best_folder, best_score = "(не выбрана)", 0.0
-    for folder in calc_folders:
-        sc = score_folder_match(client_name, folder)
+    best_item, best_score = "(не выбрана)", 0.0
+    for item in entries:
+        sc = score_folder_match(client_name, item)
         if sc > best_score:
-            best_score, best_folder = sc, folder
-    return best_folder if best_score >= 0.72 else "(не выбрана)"
+            best_score, best_item = sc, item
+    return best_item if best_score >= 0.72 else "(не выбрана)"
+
+
+def guess_calc_folder(client_name: str, calc_folders: list, mapping: dict) -> str:
+    return guess_best_entry(client_name, calc_folders, mapping, CFG.get("folder_mapping", {}))
 
 
 # =============================================================================
@@ -408,6 +426,21 @@ def split_board_and_ps(raw_name: str):
     after = s[m.end():].strip(" -–—")
     combined = " ".join(part for part in (before, after) if part).strip()
     return combined, ps_num
+
+
+def split_label_file_and_designation(board_name: str):
+    clean = re.sub(
+        r"^(?:печ\.?\s*плат[аы]|плата\s+печатная|печатная\s+плата)\s+",
+        "",
+        board_name.strip(),
+        flags=re.IGNORECASE,
+    ).strip()
+    m = re.search(r"\(([^()]+)\)", clean)
+    if m:
+        designation = m.group(1).strip()
+        file_name = (clean[:m.start()] + clean[m.end():]).strip(" -–—,;")
+        return clean, (file_name or clean), designation
+    return clean, clean, ""
 
 
 def find_latest_spec(spec_folder: str):
@@ -902,7 +935,7 @@ def click_document_print_77(win_1c, log_cb):
     )
 
 
-def grab_text_from_1c_print_form(cfg: dict, invoice_number: str, use_open_form: bool, log_cb):
+def grab_text_from_1c_print_form(cfg: dict, invoice_number: str, use_open_form: bool, log_cb, need_extras: bool = True):
     log_cb("Ищем окно 1С:Предприятие...")
     win_1c = find_1c_window()
     just_launched = False
@@ -953,7 +986,8 @@ def grab_text_from_1c_print_form(cfg: dict, invoice_number: str, use_open_form: 
                 raise RuntimeError(f"В списке «Счета покупателям» не удалось открыть счёт {full_search}.")
             time.sleep(1.0)
 
-        extras = grab_doc_extras_from_open_invoice(win_1c, log_cb)
+        if need_extras:
+            extras = grab_doc_extras_from_open_invoice(win_1c, log_cb)
         click_document_print_77(win_1c, log_cb)
 
     log_cb("Копируем таблицу из печатной формы (Ctrl+A → Ctrl+C)...")
@@ -989,7 +1023,7 @@ def grab_text_from_1c_print_form(cfg: dict, invoice_number: str, use_open_form: 
             f"1С открыла не тот счёт: в печатной форме № {m_inv.group(1)}, а нужен № {num_clean}."
         )
 
-    if use_open_form and not extras["areas_by_idx"]:
+    if need_extras and use_open_form and not extras["areas_by_idx"]:
         if switch_to_open_invoice_tab(win_1c, invoice_number):
             extras = grab_doc_extras_from_open_invoice(win_1c, log_cb)
         else:
@@ -1207,7 +1241,7 @@ def find_calc_bottom_row(calc_folder: str, board_name: str, raw_name: str = "", 
 
 
 # =============================================================================
-# СБОРКА EXCEL-ФАЙЛА СПЕЦИФИКАЦИИ (С ЕДИНЫМИ ГРАНИЦАМИ И АВТОВЫСОТОЙ СТРОК)
+# СБОРКА EXCEL-ФАЙЛА СПЕЦИФИКАЦИИ
 # =============================================================================
 def build_specification(cfg: dict, client_name: str, calc_folder_name: str, invoice_num: str,
                         new_spec_num: int, use_open_form: bool, from_clipboard_only: bool, log_cb) -> str:
@@ -1230,7 +1264,7 @@ def build_specification(cfg: dict, client_name: str, calc_folder_name: str, invo
         if not raw_text.strip():
             raise RuntimeError("Буфер обмена пуст. Скопируй «Счёт в формате 7.7» в 1С (Ctrl+A, Ctrl+C).")
     else:
-        raw_text, extras = grab_text_from_1c_print_form(cfg, invoice_num, use_open_form, log_cb)
+        raw_text, extras = grab_text_from_1c_print_form(cfg, invoice_num, use_open_form, log_cb, need_extras=True)
 
     log_cb("Разбираем строки счёта...")
     inv = parse_invoice_clipboard_text(raw_text)
@@ -1305,7 +1339,7 @@ def build_specification(cfg: dict, client_name: str, calc_folder_name: str, invo
             r = start_row + idx - 1
             if r > start_row:
                 ws.Rows(start_row).Copy()
-                ws.Rows(r).PasteSpecial(Paste=-4122)  # xlPasteFormats — единый шрифт и выравнивание
+                ws.Rows(r).PasteSpecial(Paste=-4122)
             ws.Cells(r, 1).Value = idx
             ws.Cells(r, 2).Value = item["name"]
             ws.Cells(r, 3).Value = item["ps_num"]
@@ -1327,14 +1361,13 @@ def build_specification(cfg: dict, client_name: str, calc_folder_name: str, invo
         except Exception:
             pass
 
-        # Единая рамка (границы) для всех строк таблицы от 1-й до последней + автовысота с запасом
         last_data_row = start_row + needed_rows - 1
         tbl_range = ws.Range(ws.Cells(start_row, 1), ws.Cells(last_data_row, 15))
         tbl_range.WrapText = True
         for border_id in (7, 8, 9, 10, 11, 12):
             b = tbl_range.Borders(border_id)
-            b.LineStyle = 1  # xlContinuous
-            b.Weight = 2     # xlThin
+            b.LineStyle = 1
+            b.Weight = 2
 
         for r in range(start_row, last_data_row + 1):
             ws.Rows(r).AutoFit()
@@ -1386,12 +1419,303 @@ def build_specification(cfg: dict, client_name: str, calc_folder_name: str, invo
     finally:
         pythoncom.CoUninitialize()
 
-    append_history_entry(client_name, new_spec_num, invoice_num, new_file)
+    append_history_entry(client_name, new_spec_num, invoice_num, new_file, kind="spec")
     return new_file
 
 
 # =============================================================================
-# ПРИЛОЖЕНИЕ (СПЕЦИФИКАЦИЯ + ИСТОРИЯ ПО ДНЯМ + НАДЁЖНОЕ ОТКРЫТИЕ EXCEL)
+# СБОРКА ЭТИКЕТОК (РЕЕСТР EXCEL + WORD-ЭТИКЕТКИ ПО ШАБЛОНУ ФИРМЫ)
+# =============================================================================
+def detect_registry_columns(ws) -> dict:
+    cols = {"inv": 4, "file": 5, "ps": 6, "qty": 8, "party": 9, "date": 10}
+    try:
+        for r in range(1, 10):
+            for c in range(1, 13):
+                v = str(ws.Cells(r, c).Value or "").strip().lower()
+                if not v:
+                    continue
+                if "сч" in v and "№" in v:
+                    cols["inv"] = c
+                elif "файл" in v or "наимен" in v:
+                    cols["file"] = c
+                elif "кол-во" in v or "кол." in v or "колич" in v:
+                    cols["qty"] = c
+                elif "пар" in v or "п/п" in v:
+                    cols["party"] = c
+    except Exception:
+        pass
+    cols["ps"] = cols["file"] + 1
+    cols["date"] = cols["party"] + 1
+    return cols
+
+
+def peek_last_party_number(issued_excel_path: str) -> int:
+    if not issued_excel_path or not os.path.isfile(issued_excel_path):
+        return 0
+    try:
+        if issued_excel_path.lower().endswith(".xls"):
+            wb = xlrd.open_workbook(issued_excel_path)
+            sh = wb.sheet_by_index(0)
+            party_col = 8
+            for r in range(min(10, sh.nrows)):
+                for c in range(min(12, sh.ncols)):
+                    if "пар" in str(sh.cell_value(r, c) or "").lower():
+                        party_col = c
+            for r in range(sh.nrows - 1, -1, -1):
+                if party_col < sh.ncols:
+                    val = sh.cell_value(r, party_col)
+                    if isinstance(val, (int, float)) and val > 0:
+                        return int(val)
+                    if isinstance(val, str) and val.strip().isdigit():
+                        return int(val.strip())
+        else:
+            wb = openpyxl.load_workbook(issued_excel_path, data_only=True, read_only=True)
+            ws = wb.active
+            party_col = 9
+            last_num = 0
+            for r_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
+                if r_idx <= 10:
+                    for c_idx, val in enumerate(row[:12], start=1):
+                        if "пар" in str(val or "").lower():
+                            party_col = c_idx
+                if len(row) >= party_col:
+                    val = row[party_col - 1]
+                    if isinstance(val, (int, float)) and val > 0:
+                        last_num = int(val)
+                    elif isinstance(val, str) and val.strip().isdigit():
+                        last_num = int(val.strip())
+            wb.close()
+            return last_num
+    except Exception:
+        pass
+    return 0
+
+
+def find_latest_label_template(form_folder: str) -> str:
+    if not form_folder or not os.path.isdir(form_folder):
+        return ""
+    docs = []
+    for fname in os.listdir(form_folder):
+        if fname.startswith("~$"):
+            continue
+        if fname.lower().endswith((".doc", ".docx")):
+            fp = os.path.join(form_folder, fname)
+            if os.path.isfile(fp):
+                docs.append((os.path.getmtime(fp), fp))
+    if not docs:
+        return ""
+    docs.sort(key=lambda x: x[0], reverse=True)
+    return docs[0][1]
+
+
+def update_word_label_paragraph(para, designation: str, file_name: str, ps_num: str,
+                                party_num: int, qty_str: str, date_str: str):
+    rng = para.Range
+    raw = rng.Text or ""
+    trailing = ""
+    while raw and raw[-1] in ("\r", "\x07", "\n"):
+        trailing = raw[-1] + trailing
+        raw = raw[:-1]
+    stripped = raw.strip()
+    low = stripped.lower()
+    if not stripped:
+        return
+
+    new_text = None
+    if low.startswith("обозначение изделия"):
+        new_text = f"Обозначение изделия: {designation}" if designation else "Обозначение изделия:"
+    elif low.startswith("имя файла"):
+        new_text = f"Имя файла: {file_name}"
+    elif "заводской" in low and "заказа" in low:
+        new_text = f"Заводской № заказа: {ps_num}"
+    elif "партии" in low:
+        t = re.sub(r"(№\s*партии\s*:\s*)\S*", rf"\g<1>{party_num}", raw, flags=re.IGNORECASE)
+        if "кол-во" in low or "кол." in low:
+            t = re.sub(r"(Кол-во\s*:\s*)\S*", rf"\g<1>{qty_str}", t, flags=re.IGNORECASE)
+        new_text = t
+    elif low.startswith("кол-во"):
+        new_text = f"Кол-во: {qty_str} шт."
+    elif low.startswith("дата изготовления"):
+        m_prefix = re.match(r"^(Дата\s+изготовления\s*:\s*)", raw, flags=re.IGNORECASE)
+        prefix = m_prefix.group(1) if m_prefix else "Дата изготовления:\t"
+        new_text = f"{prefix}{date_str}"
+
+    if new_text is not None and new_text != raw:
+        end_pos = rng.End - len(trailing)
+        if end_pos >= rng.Start:
+            edit_rng = rng.Document.Range(rng.Start, end_pos)
+            edit_rng.Text = new_text
+
+
+def build_labels(cfg: dict, client_name: str, issued_file_name: str, form_folder_name: str,
+                 invoice_num: str, use_open_form: bool, from_clipboard_only: bool, log_cb) -> dict:
+    issued_path = (
+        os.path.join(cfg["label_issued_root"], issued_file_name)
+        if issued_file_name and issued_file_name != "(не выбрана)" else ""
+    )
+    form_folder = (
+        os.path.join(cfg["label_forms_root"], form_folder_name)
+        if form_folder_name and form_folder_name != "(не выбрана)" else ""
+    )
+
+    if not issued_path and not form_folder:
+        raise RuntimeError("Выберите хотя бы файл реестра («Выданные этикетки») или папку шаблонов («Форма этикеток»).")
+
+    if from_clipboard_only:
+        log_cb("Читаем счёт из буфера обмена...")
+        raw_text = get_clipboard_text()
+        if not raw_text.strip():
+            raise RuntimeError("Буфер обмена пуст. Скопируй «Счёт в формате 7.7» в 1С (Ctrl+A, Ctrl+C).")
+    else:
+        raw_text, _ = grab_text_from_1c_print_form(cfg, invoice_num, use_open_form, log_cb, need_extras=False)
+
+    log_cb("Разбираем позиции счёта...")
+    inv = parse_invoice_clipboard_text(raw_text)
+    items = inv["items"]
+    if not items:
+        raise RuntimeError("Не удалось распознать товары в скопированном тексте 1С.")
+
+    now = datetime.now()
+    month_year_str = f"{MONTHS_RU_NOM[now.month]} {now.year}г."
+    today_str = now.strftime("%d.%m.%Y")
+
+    prepared = []
+    for item in items:
+        clean_full, file_name, designation = split_label_file_and_designation(item["name"])
+        qty_num = int(item["qty"]) if float(item["qty"]).is_integer() else item["qty"]
+        prepared.append({
+            "clean_full": clean_full,
+            "file_name": file_name,
+            "designation": designation,
+            "ps_num": item["ps_num"],
+            "qty": qty_num,
+            "qty_str": str(qty_num),
+            "party_num": 0,
+        })
+
+    created_docs = []
+    first_party = 1
+    last_party_assigned = len(prepared)
+
+    pythoncom.CoInitialize()
+    try:
+        # 1. Запись в реестр Excel («Выданные этикетки»)
+        if issued_path and os.path.isfile(issued_path):
+            log_cb(f"Обновляем реестр «{os.path.basename(issued_path)}»...")
+            excel = win32com.client.Dispatch("Excel.Application")
+            excel.Visible = True
+            wb = excel.Workbooks.Open(issued_path)
+            ws = wb.Sheets(1)
+
+            cols = detect_registry_columns(ws)
+            used_last = ws.UsedRange.Row + ws.UsedRange.Rows.Count - 1
+            last_non_empty = 1
+            for r in range(used_last, 0, -1):
+                row_vals = [ws.Cells(r, c).Value for c in (cols["inv"], cols["file"], cols["ps"], cols["qty"], cols["party"])]
+                if any(v is not None and str(v).strip() != "" for v in row_vals):
+                    last_non_empty = r
+                    break
+
+            last_party = 0
+            for r in range(last_non_empty, max(1, last_non_empty - 80), -1):
+                v = ws.Cells(r, cols["party"]).Value
+                if isinstance(v, (int, float)) and v > 0:
+                    last_party = int(v)
+                    break
+                if isinstance(v, str) and v.strip().isdigit():
+                    last_party = int(v.strip())
+                    break
+
+            start_r = last_non_empty + 2
+            first_party = last_party + 1
+            for idx, p in enumerate(prepared):
+                r = start_r + idx
+                p["party_num"] = last_party + idx + 1
+                last_party_assigned = p["party_num"]
+                if idx == 0:
+                    ws.Cells(r, cols["inv"]).Value = int(invoice_num) if invoice_num.isdigit() else invoice_num
+                    ws.Cells(r, cols["date"]).Value = today_str
+                ws.Cells(r, cols["file"]).Value = p["clean_full"]
+                ws.Cells(r, cols["ps"]).Value = int(p["ps_num"]) if p["ps_num"].isdigit() else p["ps_num"]
+                ws.Cells(r, cols["qty"]).Value = p["qty"]
+                ws.Cells(r, cols["party"]).Value = p["party_num"]
+
+            end_r = start_r + len(prepared) - 1
+            blk = ws.Range(ws.Cells(start_r, cols["inv"]), ws.Cells(end_r, cols["party"]))
+            for border_id in (7, 8, 9, 10, 11, 12):
+                b = blk.Borders(border_id)
+                b.LineStyle = 1
+                b.Weight = 2
+
+            wb.Save()
+            try:
+                wb.Activate()
+                ws.Activate()
+                ws.Cells(start_r, cols["file"]).Select()
+            except Exception:
+                pass
+            bring_excel_to_front(excel, issued_path)
+            log_cb(f"В реестр добавлено {len(prepared)} поз. (партии № {first_party}–{last_party_assigned}).")
+        else:
+            for idx, p in enumerate(prepared, start=1):
+                p["party_num"] = idx
+
+        # 2. Создание Word-этикеток в папке «Форма этикеток»
+        if form_folder and os.path.isdir(form_folder):
+            tpl_path = find_latest_label_template(form_folder)
+            if not tpl_path:
+                log_cb(f"В папке «{form_folder_name}» нет шаблона .doc/.docx — Word-этикетки пропущены.")
+            else:
+                ext = os.path.splitext(tpl_path)[1]
+                log_cb(f"Создаём Word-этикетки ({len(prepared)} шт.) по шаблону «{os.path.basename(tpl_path)}»...")
+                word = win32com.client.Dispatch("Word.Application")
+                keep_open = len(prepared) <= 3
+                word.Visible = keep_open
+                for p in prepared:
+                    base_name = p["ps_num"] if p["ps_num"] else f"сч_{invoice_num}_п{p['party_num']}"
+                    out_path = os.path.join(form_folder, f"{base_name}{ext}")
+                    if os.path.exists(out_path):
+                        out_path = os.path.join(form_folder, f"{base_name}-{p['party_num']}{ext}")
+                    shutil.copy2(tpl_path, out_path)
+
+                    doc = word.Documents.Open(out_path)
+                    try:
+                        for para in doc.Paragraphs:
+                            update_word_label_paragraph(
+                                para, p["designation"], p["file_name"], p["ps_num"],
+                                p["party_num"], p["qty_str"], month_year_str,
+                            )
+                        for tbl in doc.Tables:
+                            for row in tbl.Rows:
+                                for cell in row.Cells:
+                                    for para in cell.Range.Paragraphs:
+                                        update_word_label_paragraph(
+                                            para, p["designation"], p["file_name"], p["ps_num"],
+                                            p["party_num"], p["qty_str"], month_year_str,
+                                        )
+                        doc.Save()
+                    finally:
+                        if not keep_open:
+                            doc.Close(False)
+                    created_docs.append(out_path)
+
+                if not keep_open:
+                    try:
+                        os.startfile(form_folder)
+                    except Exception:
+                        pass
+                log_cb(f"Готово! Создано этикеток: {len(created_docs)} шт.")
+    finally:
+        pythoncom.CoUninitialize()
+
+    hist_target = issued_path if issued_path else (created_docs[0] if created_docs else form_folder)
+    party_label = f"{first_party}–{last_party_assigned}" if len(prepared) > 1 else str(first_party)
+    append_history_entry(client_name, party_label, invoice_num, hist_target, kind="label")
+    return {"issued_path": issued_path, "created_docs": created_docs, "form_folder": form_folder, "count": len(prepared)}
+
+
+# =============================================================================
+# ПРИЛОЖЕНИЕ (СПЕЦИФИКАЦИЯ + ЭТИКЕТКИ + ИСТОРИЯ ПО ДНЯМ)
 # =============================================================================
 class SpecBuilderApp(ctk.CTk):
     def __init__(self):
@@ -1401,23 +1725,29 @@ class SpecBuilderApp(ctk.CTk):
         if self.current_theme_name not in THEMES:
             self.current_theme_name = "Тёмная ночь"
         self.folder_mapping = self.user_settings.get("folder_mapping", dict(CFG["folder_mapping"]))
+        self.label_issued_mapping = self.user_settings.get("label_issued_mapping", {})
+        self.label_forms_mapping = self.user_settings.get("label_forms_mapping", {})
         self.t = THEMES[self.current_theme_name]
 
         ctk.set_appearance_mode(self.t["mode"])
         ctk.set_default_color_theme("green")
 
-        self.title(f'{CFG["company_name"]} — Сборка спецификаций')
-        win_w, win_h = 1160, 650
+        self.title(f'{CFG["company_name"]} — Сборка спецификаций и этикеток')
+        win_w, win_h = 1160, 660
         pos_x = max(20, (self.winfo_screenwidth() - win_w) // 2)
         pos_y = max(20, (self.winfo_screenheight() - win_h) // 2 - 20)
         self.geometry(f"{win_w}x{win_h}+{pos_x}+{pos_y}")
         self.minsize(1000, 600)
 
         self.all_clients, self.all_calc_folders = [], []
+        self.all_label_issued, self.all_label_forms = [], []
         self.selected_client = None
         self.selected_calc_folder = "(не выбрана)"
+        self.selected_label_issued = "(не выбрана)"
+        self.selected_label_form = "(не выбрана)"
         self.calc_picker_open = False
         self.use_open_form = False
+        self.lbl_use_open_form = False
         self.active_tab = "spec"
         self.client_buttons, self.calc_buttons = {}, {}
 
@@ -1427,6 +1757,7 @@ class SpecBuilderApp(ctk.CTk):
         self._render_client_list("")
         self._set_calc_picker_visible(False)
         self._update_open_form_btn_style()
+        self._update_lbl_open_form_btn_style()
         self._switch_tab("spec")
 
     def _load_folders(self):
@@ -1445,6 +1776,20 @@ class SpecBuilderApp(ctk.CTk):
             )
         except Exception:
             self.all_calc_folders = []
+        try:
+            self.all_label_issued = sorted(
+                f for f in os.listdir(CFG["label_issued_root"])
+                if not f.startswith("~$") and f.lower().endswith((".xls", ".xlsx"))
+            )
+        except Exception:
+            self.all_label_issued = []
+        try:
+            self.all_label_forms = sorted(
+                d for d in os.listdir(CFG["label_forms_root"])
+                if os.path.isdir(os.path.join(CFG["label_forms_root"], d))
+            )
+        except Exception:
+            self.all_label_forms = []
 
     def _build_layout(self):
         self.grid_columnconfigure(0, weight=0)
@@ -1472,7 +1817,7 @@ class SpecBuilderApp(ctk.CTk):
         )
         self.company_lbl.pack(anchor="w")
         self.subtitle_lbl = ctk.CTkLabel(
-            title_box, text="Автоматическая сборка спецификаций (1С + Расчёты)", font=ctk.CTkFont(family="Segoe UI", size=11)
+            title_box, text="Автоматическая сборка спецификаций и этикеток (1С + Расчёты)", font=ctk.CTkFont(family="Segoe UI", size=11)
         )
         self.subtitle_lbl.pack(anchor="w")
 
@@ -1496,7 +1841,7 @@ class SpecBuilderApp(ctk.CTk):
         self.user_lbl.pack(side="left", padx=(0, 12), pady=6)
 
         # === ЛЕВОЕ МЕНЮ ===
-        self.left_nav = ctk.CTkFrame(self, width=180, corner_radius=0, border_width=1)
+        self.left_nav = ctk.CTkFrame(self, width=185, corner_radius=0, border_width=1)
         self.left_nav.grid(row=1, column=0, sticky="ns")
         self.left_nav.grid_propagate(False)
 
@@ -1509,6 +1854,12 @@ class SpecBuilderApp(ctk.CTk):
         )
         self.nav_active_btn.pack(fill="x", padx=12, pady=3)
 
+        self.nav_labels_btn = ctk.CTkButton(
+            self.left_nav, text="🏷️  Этикетки", anchor="w", height=38,
+            font=ctk.CTkFont(size=13), command=lambda: self._switch_tab("labels"),
+        )
+        self.nav_labels_btn.pack(fill="x", padx=12, pady=3)
+
         self.nav_history_btn = ctk.CTkButton(
             self.left_nav, text="🕒  История по дням", anchor="w", height=38,
             font=ctk.CTkFont(size=13), command=lambda: self._switch_tab("history"),
@@ -1516,32 +1867,31 @@ class SpecBuilderApp(ctk.CTk):
         self.nav_history_btn.pack(fill="x", padx=12, pady=3)
 
         self.nav_spec_btn = ctk.CTkButton(
-            self.left_nav, text="📁  Папка Спец.", anchor="w", height=36, fg_color="transparent",
-            font=ctk.CTkFont(size=13), command=self._open_selected_spec_folder,
+            self.left_nav, text="📁  Папка Спец.", anchor="w", height=34, fg_color="transparent",
+            font=ctk.CTkFont(size=12), command=self._open_selected_spec_folder,
         )
-        self.nav_spec_btn.pack(fill="x", padx=12, pady=(10, 3))
+        self.nav_spec_btn.pack(fill="x", padx=12, pady=(10, 2))
 
         self.nav_calc_btn = ctk.CTkButton(
-            self.left_nav, text="📊  Папка Расчёты", anchor="w", height=36, fg_color="transparent",
-            font=ctk.CTkFont(size=13), command=self._open_selected_calc_folder,
+            self.left_nav, text="📊  Папка Расчёты", anchor="w", height=34, fg_color="transparent",
+            font=ctk.CTkFont(size=12), command=self._open_selected_calc_folder,
         )
-        self.nav_calc_btn.pack(fill="x", padx=12, pady=3)
+        self.nav_calc_btn.pack(fill="x", padx=12, pady=2)
 
         self.nav_reload_btn = ctk.CTkButton(
-            self.left_nav, text="🔄  Обновить списки", anchor="w", height=36, fg_color="transparent",
+            self.left_nav, text="🔄  Обновить списки", anchor="w", height=34, fg_color="transparent",
             font=ctk.CTkFont(size=12), command=self._reload_all_folders,
         )
-        self.nav_reload_btn.pack(fill="x", padx=12, pady=(12, 4))
+        self.nav_reload_btn.pack(fill="x", padx=12, pady=(10, 4))
 
         self.status_badge = ctk.CTkLabel(
             self.left_nav, text="● Готов к работе", font=ctk.CTkFont(size=12, weight="bold"),
-            wraplength=150, justify="left",
+            wraplength=155, justify="left",
         )
         self.status_badge.pack(side="bottom", anchor="w", padx=14, pady=14)
 
-        # === ЦЕНТРАЛЬНАЯ КОЛОНКА: ВКЛАДКА «СПЕЦИФИКАЦИЯ» ===
+        # === ЦЕНТРАЛЬНАЯ КОЛОНКА 1: «СПЕЦИФИКАЦИЯ» ===
         self.center_container = ctk.CTkFrame(self, fg_color="transparent")
-        self.center_container.grid(row=1, column=1, sticky="nsew", padx=12, pady=10)
         self.center_container.grid_columnconfigure(0, weight=1)
         self.center_container.grid_rowconfigure(0, weight=1)
         self.center_container.grid_rowconfigure(1, weight=0)
@@ -1639,7 +1989,7 @@ class SpecBuilderApp(ctk.CTk):
         self.log_box.bind("<Key>", lambda e: "break" if not (e.state & 0x4 and e.keysym.lower() in ("c", "a")) else None)
         self._append_log("Готово. Выберите фирму справа — папка в «РАСЧЕТЫ» подберётся автоматически.")
 
-        # Нижние закреплённые кнопки
+        # Нижние закреплённые кнопки (Спецификация)
         btn_row = ctk.CTkFrame(self.center_container, fg_color="transparent")
         btn_row.grid(row=1, column=0, sticky="ew", pady=(8, 0))
         btn_row.grid_columnconfigure(0, weight=3)
@@ -1659,7 +2009,122 @@ class SpecBuilderApp(ctk.CTk):
         )
         self.clip_btn.grid(row=0, column=1, sticky="ew")
 
-        # === ЦЕНТРАЛЬНАЯ КОЛОНКА: ВКЛАДКА «ИСТОРИЯ ПО ДНЯМ» ===
+        # === ЦЕНТРАЛЬНАЯ КОЛОНКА 2: «ЭТИКЕТКИ» ===
+        self.labels_container = ctk.CTkFrame(self, fg_color="transparent")
+        self.labels_container.grid_columnconfigure(0, weight=1)
+        self.labels_container.grid_rowconfigure(0, weight=1)
+        self.labels_container.grid_rowconfigure(1, weight=0)
+
+        self.labels_scroll = ctk.CTkScrollableFrame(self.labels_container, corner_radius=0)
+        self.labels_scroll.grid(row=0, column=0, sticky="nsew")
+
+        # Карточка 1 Этикеток: фирма, реестр и папка форм
+        self.lcard1 = ctk.CTkFrame(self.labels_scroll, corner_radius=12, border_width=1)
+        self.lcard1.pack(fill="x", pady=(0, 10))
+        self.lc1_title = ctk.CTkLabel(self.lcard1, text="1. ФИРМА, РЕЕСТР «ВЫДАННЫЕ ЭТИКЕТКИ» И ШАБЛОНЫ", font=ctk.CTkFont(size=12, weight="bold"))
+        self.lc1_title.pack(anchor="w", padx=14, pady=(10, 4))
+
+        lfirm_row = ctk.CTkFrame(self.lcard1, fg_color="transparent")
+        lfirm_row.pack(fill="x", padx=14, pady=(0, 8))
+        self.lbl_firm_title = ctk.CTkLabel(lfirm_row, text="Выберите фирму в списке справа →", font=ctk.CTkFont(size=16, weight="bold"))
+        self.lbl_firm_title.pack(side="left")
+        self.lbl_last_party_lbl = ctk.CTkLabel(lfirm_row, text="Последняя партия: —", font=ctk.CTkFont(size=12))
+        self.lbl_last_party_lbl.pack(side="right")
+
+        lpick_grid = ctk.CTkFrame(self.lcard1, fg_color="transparent")
+        lpick_grid.pack(fill="x", padx=14, pady=(0, 12))
+        lpick_grid.grid_columnconfigure(0, weight=1)
+        lpick_grid.grid_columnconfigure(1, weight=0)
+
+        self.lbl_issued_caption = ctk.CTkLabel(lpick_grid, text="Файл реестра (Выданные этикетки):", font=ctk.CTkFont(size=11))
+        self.lbl_issued_caption.grid(row=0, column=0, sticky="w", pady=(0, 2))
+
+        self.lbl_issued_var = ctk.StringVar(value="(не выбрана)")
+        self.lbl_issued_menu = ctk.CTkComboBox(
+            lpick_grid, values=["(не выбрана)"] + self.all_label_issued, variable=self.lbl_issued_var,
+            height=34, font=ctk.CTkFont(size=12, weight="bold"), command=self._on_label_issued_change,
+        )
+        self.lbl_issued_menu.grid(row=1, column=0, sticky="ew", padx=(0, 8), pady=(0, 8))
+
+        self.lbl_open_issued_btn = ctk.CTkButton(
+            lpick_grid, text="📂 Открыть", width=105, height=34, corner_radius=8, border_width=1,
+            font=ctk.CTkFont(size=12), command=self._open_selected_label_issued,
+        )
+        self.lbl_open_issued_btn.grid(row=1, column=1, pady=(0, 8))
+
+        self.lbl_form_caption = ctk.CTkLabel(lpick_grid, text="Папка шаблонов Word (Форма этикеток):", font=ctk.CTkFont(size=11))
+        self.lbl_form_caption.grid(row=2, column=0, sticky="w", pady=(0, 2))
+
+        self.lbl_form_var = ctk.StringVar(value="(не выбрана)")
+        self.lbl_form_menu = ctk.CTkComboBox(
+            lpick_grid, values=["(не выбрана)"] + self.all_label_forms, variable=self.lbl_form_var,
+            height=34, font=ctk.CTkFont(size=12, weight="bold"), command=self._on_label_form_change,
+        )
+        self.lbl_form_menu.grid(row=3, column=0, sticky="ew", padx=(0, 8))
+
+        self.lbl_open_form_btn = ctk.CTkButton(
+            lpick_grid, text="📁 Папка", width=105, height=34, corner_radius=8, border_width=1,
+            font=ctk.CTkFont(size=12), command=self._open_selected_label_form_folder,
+        )
+        self.lbl_open_form_btn.grid(row=3, column=1)
+
+        # Карточка 2 Этикеток: номер счёта 1С + кнопка 1С
+        self.lcard2 = ctk.CTkFrame(self.labels_scroll, corner_radius=12, border_width=1)
+        self.lcard2.pack(fill="x", pady=(0, 10))
+        self.lc2_title = ctk.CTkLabel(self.lcard2, text="2. СЧЁТ В 1С ДЛЯ ФОРМИРОВАНИЯ ЭТИКЕТОК", font=ctk.CTkFont(size=12, weight="bold"))
+        self.lc2_title.pack(anchor="w", padx=14, pady=(10, 6))
+
+        self.lbl_inv_caption = ctk.CTkLabel(self.lcard2, text="Номер счёта в 1С (названия, пэсочки и кол-во подтянутся из счёта):", font=ctk.CTkFont(size=12))
+        self.lbl_inv_caption.pack(anchor="w", padx=14, pady=(0, 4))
+
+        self.lbl_inv_var = ctk.StringVar()
+        self.lbl_inv_entry = ctk.CTkEntry(
+            self.lcard2, textvariable=self.lbl_inv_var, placeholder_text="например, 711", height=36,
+            font=ctk.CTkFont(size=14, weight="bold"),
+        )
+        self.lbl_inv_entry.pack(fill="x", padx=14, pady=(0, 10))
+
+        self.lbl_open_form_toggle = ctk.CTkButton(
+            self.lcard2, height=44, corner_radius=10, border_width=2,
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            command=self._toggle_lbl_open_form_mode,
+        )
+        self.lbl_open_form_toggle.pack(fill="x", padx=14, pady=(0, 12))
+
+        # Карточка 3 Этикеток: журнал выполнения
+        self.lcard3 = ctk.CTkFrame(self.labels_scroll, corner_radius=12, border_width=1)
+        self.lcard3.pack(fill="both", expand=True, pady=(0, 4))
+
+        llog_hdr = ctk.CTkFrame(self.lcard3, fg_color="transparent")
+        llog_hdr.pack(fill="x", padx=14, pady=(10, 4))
+        self.lc3_title = ctk.CTkLabel(llog_hdr, text="3. ХОД ВЫПОЛНЕНИЯ (ЭТИКЕТКИ)", font=ctk.CTkFont(size=12, weight="bold"))
+        self.lc3_title.pack(side="left")
+
+        self.lbl_log_box = ctk.CTkTextbox(self.lcard3, height=90, border_width=1, font=ctk.CTkFont(family="Consolas", size=12))
+        self.lbl_log_box.pack(fill="both", expand=True, padx=14, pady=(0, 12))
+        self._append_label_log("Выберите фирму справа и введите № счёта 1С.")
+
+        # Нижние закреплённые кнопки (Этикетки)
+        lbtn_row = ctk.CTkFrame(self.labels_container, fg_color="transparent")
+        lbtn_row.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        lbtn_row.grid_columnconfigure(0, weight=3)
+        lbtn_row.grid_columnconfigure(1, weight=1)
+
+        self.lbl_build_btn = ctk.CTkButton(
+            lbtn_row, text="СОБРАТЬ ЭТИКЕТКИ И ЗАПИСАТЬ В РЕЕСТР", height=46, corner_radius=10,
+            font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
+            command=lambda: self._on_start_labels_build(from_clipboard_only=False),
+        )
+        self.lbl_build_btn.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+
+        self.lbl_clip_btn = ctk.CTkButton(
+            lbtn_row, text="📋 Вставить из буфера", height=46, corner_radius=10, border_width=1,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=lambda: self._on_start_labels_build(from_clipboard_only=True),
+        )
+        self.lbl_clip_btn.grid(row=0, column=1, sticky="ew")
+
+        # === ЦЕНТРАЛЬНАЯ КОЛОНКА 3: «ИСТОРИЯ ПО ДНЯМ» ===
         self.history_container = ctk.CTkFrame(self, fg_color="transparent")
         self.history_container.grid_columnconfigure(0, weight=1)
         self.history_container.grid_rowconfigure(1, weight=1)
@@ -1668,8 +2133,7 @@ class SpecBuilderApp(ctk.CTk):
         self.hist_top_card.grid(row=0, column=0, sticky="ew", pady=(0, 10))
 
         self.hist_title_lbl = ctk.CTkLabel(
-            self.hist_top_card, text="ИСТОРИЯ СБОРКИ СПЕЦИФИКАЦИЙ ПО ДНЯМ",
-            font=ctk.CTkFont(size=13, weight="bold"),
+            self.hist_top_card, text="ИСТОРИЯ СБОРКИ ПО ДНЯМ", font=ctk.CTkFont(size=13, weight="bold"),
         )
         self.hist_title_lbl.pack(side="left", padx=14, pady=12)
 
@@ -1705,21 +2169,76 @@ class SpecBuilderApp(ctk.CTk):
         self.clients_scroll = ctk.CTkScrollableFrame(self.right_panel, fg_color="transparent")
         self.clients_scroll.pack(fill="both", expand=True, padx=8, pady=(0, 8))
 
+    # =========================================================================
+    # НАВИГАЦИЯ И ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК
+    # =========================================================================
     def _switch_tab(self, tab_name: str):
         self.active_tab = tab_name
         t = self.t
+        for cont in (self.center_container, self.labels_container, self.history_container):
+            cont.grid_forget()
+
+        nav_map = {
+            "spec": self.nav_active_btn,
+            "labels": self.nav_labels_btn,
+            "history": self.nav_history_btn,
+        }
+        for key, btn in nav_map.items():
+            if key == tab_name:
+                btn.configure(fg_color=t["sel_bg"], text_color=t["sel_text"], font=ctk.CTkFont(size=13, weight="bold"))
+            else:
+                btn.configure(fg_color="transparent", text_color=t["text_main"], font=ctk.CTkFont(size=13))
+
         if tab_name == "spec":
-            self.history_container.grid_forget()
             self.center_container.grid(row=1, column=1, sticky="nsew", padx=12, pady=10)
-            self.nav_active_btn.configure(fg_color=t["sel_bg"], text_color=t["sel_text"], font=ctk.CTkFont(size=13, weight="bold"))
-            self.nav_history_btn.configure(fg_color="transparent", text_color=t["text_main"], font=ctk.CTkFont(size=13))
+        elif tab_name == "labels":
+            self.labels_container.grid(row=1, column=1, sticky="nsew", padx=12, pady=10)
         else:
-            self.center_container.grid_forget()
             self.history_container.grid(row=1, column=1, sticky="nsew", padx=12, pady=10)
-            self.nav_history_btn.configure(fg_color=t["sel_bg"], text_color=t["sel_text"], font=ctk.CTkFont(size=13, weight="bold"))
-            self.nav_active_btn.configure(fg_color="transparent", text_color=t["text_main"], font=ctk.CTkFont(size=13))
             self._refresh_history_days()
             self._render_history()
+
+    def _on_label_issued_change(self, choice: str):
+        self.selected_label_issued = choice
+        if self.selected_client and choice != "(не выбрана)":
+            self.label_issued_mapping[self.selected_client] = choice
+            self.user_settings["label_issued_mapping"] = self.label_issued_mapping
+            save_user_settings(self.user_settings)
+        self._update_label_party_preview()
+
+    def _on_label_form_change(self, choice: str):
+        self.selected_label_form = choice
+        if self.selected_client and choice != "(не выбрана)":
+            self.label_forms_mapping[self.selected_client] = choice
+            self.user_settings["label_forms_mapping"] = self.label_forms_mapping
+            save_user_settings(self.user_settings)
+
+    def _update_label_party_preview(self):
+        if self.selected_label_issued and self.selected_label_issued != "(не выбрана)":
+            fp = os.path.join(CFG["label_issued_root"], self.selected_label_issued)
+            last_p = peek_last_party_number(fp)
+            if last_p > 0:
+                self.lbl_last_party_lbl.configure(text=f"Последняя партия: № {last_p} → след. {last_p + 1}")
+                return
+        self.lbl_last_party_lbl.configure(text="Последняя партия: —")
+
+    def _open_selected_label_issued(self):
+        if self.selected_label_issued and self.selected_label_issued != "(не выбрана)":
+            fp = os.path.join(CFG["label_issued_root"], self.selected_label_issued)
+            if os.path.isfile(fp):
+                os.startfile(fp)
+                return
+        if os.path.isdir(CFG["label_issued_root"]):
+            os.startfile(CFG["label_issued_root"])
+
+    def _open_selected_label_form_folder(self):
+        if self.selected_label_form and self.selected_label_form != "(не выбрана)":
+            fp = os.path.join(CFG["label_forms_root"], self.selected_label_form)
+            if os.path.isdir(fp):
+                os.startfile(fp)
+                return
+        if os.path.isdir(CFG["label_forms_root"]):
+            os.startfile(CFG["label_forms_root"])
 
     def _refresh_history_days(self):
         hist = load_history()
@@ -1745,13 +2264,12 @@ class SpecBuilderApp(ctk.CTk):
 
         if not filtered:
             ctk.CTkLabel(
-                self.hist_scroll, text="Пока нет собранных спецификаций за выбранный период.",
+                self.hist_scroll, text="Пока нет записей за выбранный период.",
                 text_color=t["text_muted"], font=ctk.CTkFont(size=13),
             ).pack(pady=30)
             return
 
-        grouped = {}
-        day_order = []
+        grouped, day_order = {}, []
         for item in filtered:
             d = item.get("date", "Без даты")
             if d not in grouped:
@@ -1762,10 +2280,8 @@ class SpecBuilderApp(ctk.CTk):
         for day in day_order:
             items = grouped[day]
             ctk.CTkLabel(
-                self.hist_scroll,
-                text=f"📅  {day}   ({len(items)} шт.)",
-                text_color=t["title_accent1"],
-                font=ctk.CTkFont(size=13, weight="bold"),
+                self.hist_scroll, text=f"📅  {day}   ({len(items)} шт.)",
+                text_color=t["title_accent1"], font=ctk.CTkFont(size=13, weight="bold"),
             ).pack(anchor="w", padx=10, pady=(10, 4))
 
             for entry in items:
@@ -1775,7 +2291,10 @@ class SpecBuilderApp(ctk.CTk):
                 left = ctk.CTkFrame(row_card, fg_color="transparent")
                 left.pack(side="left", fill="x", expand=True, padx=10, pady=7)
 
-                top_txt = f"{entry.get('time', '')}   •   {entry.get('client', '')}   —   сп.{entry.get('spec_num', '')} / сч.{entry.get('invoice_num', '')}"
+                is_lbl = entry.get("kind") == "label"
+                tag = "🏷️ Этикетки" if is_lbl else "📄 Спец."
+                num_label = f"парт.{entry.get('spec_num', '')}" if is_lbl else f"сп.{entry.get('spec_num', '')}"
+                top_txt = f"{entry.get('time', '')}  •  {tag}  •  {entry.get('client', '')}  —  {num_label} / сч.{entry.get('invoice_num', '')}"
                 ctk.CTkLabel(left, text=top_txt, text_color=t["text_main"], font=ctk.CTkFont(size=12, weight="bold")).pack(anchor="w")
 
                 fpath = entry.get("file", "")
@@ -1785,7 +2304,7 @@ class SpecBuilderApp(ctk.CTk):
                 btns.pack(side="right", padx=8, pady=6)
 
                 ctk.CTkButton(
-                    btns, text="📂 Excel", width=78, height=28, corner_radius=6,
+                    btns, text="📂 Файл", width=78, height=28, corner_radius=6,
                     fg_color=t["accent"], hover_color=t["accent_hover"], text_color=t["accent_text"],
                     font=ctk.CTkFont(size=11, weight="bold"),
                     command=lambda p=fpath: self._open_history_file(p),
@@ -1799,13 +2318,13 @@ class SpecBuilderApp(ctk.CTk):
                 ).pack(side="left")
 
     def _open_history_file(self, path: str):
-        if path and os.path.isfile(path):
+        if path and os.path.exists(path):
             os.startfile(path)
         else:
             messagebox.showwarning("Файл не найден", f"Файл не найден:\n{path}")
 
     def _open_history_folder(self, path: str):
-        folder = os.path.dirname(path) if path else ""
+        folder = path if (path and os.path.isdir(path)) else (os.path.dirname(path) if path else "")
         if folder and os.path.isdir(folder):
             os.startfile(folder)
         else:
@@ -1848,6 +2367,10 @@ class SpecBuilderApp(ctk.CTk):
         self.use_open_form = not self.use_open_form
         self._update_open_form_btn_style()
 
+    def _toggle_lbl_open_form_mode(self):
+        self.lbl_use_open_form = not self.lbl_use_open_form
+        self._update_lbl_open_form_btn_style()
+
     def _update_open_form_btn_style(self):
         t = self.t
         if self.use_open_form:
@@ -1858,6 +2381,21 @@ class SpecBuilderApp(ctk.CTk):
             )
         else:
             self.open_form_btn.configure(
+                text="⚡   Печатная форма «Счёт в формате 7.7» уже открыта в 1С  (нажмите, чтобы забрать сразу)",
+                fg_color=t["toggle_off_bg"], hover_color=t["toggle_off_hover"],
+                border_color=t["toggle_off_border"], text_color=t["toggle_off_text"],
+            )
+
+    def _update_lbl_open_form_btn_style(self):
+        t = self.t
+        if self.lbl_use_open_form:
+            self.lbl_open_form_toggle.configure(
+                text="✅   ПЕЧАТНАЯ ФОРМА «СЧЁТ В ФОРМАТЕ 7.7» УЖЕ ОТКРЫТА В 1С  —  ЗАБЕРЁМ СРАЗУ",
+                fg_color=t["toggle_on_bg"], hover_color=t["toggle_on_hover"],
+                border_color=t["toggle_on_border"], text_color=t["toggle_on_text"],
+            )
+        else:
+            self.lbl_open_form_toggle.configure(
                 text="⚡   Печатная форма «Счёт в формате 7.7» уже открыта в 1С  (нажмите, чтобы забрать сразу)",
                 fg_color=t["toggle_off_bg"], hover_color=t["toggle_off_hover"],
                 border_color=t["toggle_off_border"], text_color=t["toggle_off_text"],
@@ -1879,6 +2417,8 @@ class SpecBuilderApp(ctk.CTk):
         if save:
             self.user_settings["theme"] = theme_name
             self.user_settings["folder_mapping"] = self.folder_mapping
+            self.user_settings["label_issued_mapping"] = self.label_issued_mapping
+            self.user_settings["label_forms_mapping"] = self.label_forms_mapping
             save_user_settings(self.user_settings)
 
         self.configure(fg_color=t["bg_app"])
@@ -1896,22 +2436,20 @@ class SpecBuilderApp(ctk.CTk):
         self.user_lbl.configure(text_color=t["text_main"])
         self.left_nav.configure(fg_color=t["bg_sidebar"], border_color=t["border"])
         self.nav_title.configure(text_color=t["text_muted"])
-        self.nav_active_btn.configure(hover_color=t["hover"])
-        self.nav_history_btn.configure(hover_color=t["hover"])
-        if self.active_tab == "spec":
-            self.nav_active_btn.configure(fg_color=t["sel_bg"], text_color=t["sel_text"])
-            self.nav_history_btn.configure(fg_color="transparent", text_color=t["text_main"])
-        else:
-            self.nav_history_btn.configure(fg_color=t["sel_bg"], text_color=t["sel_text"])
-            self.nav_active_btn.configure(fg_color="transparent", text_color=t["text_main"])
+        for btn in (self.nav_active_btn, self.nav_labels_btn, self.nav_history_btn):
+            btn.configure(hover_color=t["hover"])
+        self._switch_tab(self.active_tab)
 
         self.nav_spec_btn.configure(hover_color=t["hover"], text_color=t["text_main"])
         self.nav_calc_btn.configure(hover_color=t["hover"], text_color=t["text_main"])
         self.nav_reload_btn.configure(hover_color=t["hover"], text_color=t["text_muted"])
         self.status_badge.configure(text_color=t["accent"])
+
         self.center.configure(fg_color=t["bg_app"])
-        for card in (self.card1, self.card2, self.card3, self.hist_top_card):
+        self.labels_scroll.configure(fg_color=t["bg_app"])
+        for card in (self.card1, self.card2, self.card3, self.lcard1, self.lcard2, self.lcard3, self.hist_top_card):
             card.configure(fg_color=t["bg_card"], border_color=t["border"])
+
         self.hist_title_lbl.configure(text_color=t["title_accent2"])
         self.hist_count_lbl.configure(text_color=t["text_muted"])
         self.hist_day_menu.configure(
@@ -1924,26 +2462,42 @@ class SpecBuilderApp(ctk.CTk):
         self.c1_title.configure(text_color=t["title_accent1"])
         self.c2_title.configure(text_color=t["title_accent2"])
         self.c3_title.configure(text_color=t["title_accent3"])
+        self.lc1_title.configure(text_color=t["title_accent1"])
+        self.lc2_title.configure(text_color=t["title_accent2"])
+        self.lc3_title.configure(text_color=t["title_accent3"])
+
         self.copy_log_btn.configure(
             fg_color=t["badge_bg"], hover_color=t["hover"], border_color=t["border"], text_color=t["text_main"]
         )
         self.selected_firm_lbl.configure(text_color=t["text_main"])
         self.last_file_lbl.configure(text_color=t["text_muted"])
+        self.lbl_firm_title.configure(text_color=t["text_main"])
+        self.lbl_last_party_lbl.configure(text_color=t["text_muted"])
+        self.lbl_issued_caption.configure(text_color=t["text_muted"])
+        self.lbl_form_caption.configure(text_color=t["text_muted"])
+        self.lbl_inv_caption.configure(text_color=t["text_muted"])
+
+        for combo in (self.lbl_issued_menu, self.lbl_form_menu):
+            combo.configure(
+                fg_color=t["bg_input"], border_color=t["border"], button_color=t["badge_bg"],
+                button_hover_color=t["hover"], text_color=t["text_main"],
+                dropdown_fg_color=t["bg_card"], dropdown_hover_color=t["hover"], dropdown_text_color=t["text_main"],
+            )
+        for btn in (self.lbl_open_issued_btn, self.lbl_open_form_btn, self.calc_toggle_btn, self.clip_btn, self.lbl_clip_btn):
+            btn.configure(fg_color=t["bg_card"], hover_color=t["hover"], border_color=t["border"], text_color=t["text_main"])
+
         self._update_calc_bar_style()
-        self.calc_toggle_btn.configure(
-            fg_color=t["bg_card"], hover_color=t["hover"], border_color=t["border"], text_color=t["text_main"]
-        )
-        for ent in (self.calc_search_entry, self.spec_entry, self.inv_entry, self.search_entry):
+        for ent in (self.calc_search_entry, self.spec_entry, self.inv_entry, self.lbl_inv_entry, self.search_entry):
             ent.configure(fg_color=t["bg_input"], border_color=t["border"], text_color=t["text_main"])
         self.calc_scroll.configure(fg_color=t["bg_input"], border_color=t["border"])
         self.lbl_spec_num.configure(text_color=t["text_muted"])
         self.lbl_inv_num.configure(text_color=t["text_muted"])
         self._update_open_form_btn_style()
+        self._update_lbl_open_form_btn_style()
         self.log_box.configure(fg_color=t["bg_input"], border_color=t["border"], text_color=t["text_main"])
+        self.lbl_log_box.configure(fg_color=t["bg_input"], border_color=t["border"], text_color=t["text_main"])
         self.build_btn.configure(fg_color=t["accent"], hover_color=t["accent_hover"], text_color=t["accent_text"])
-        self.clip_btn.configure(
-            fg_color=t["bg_card"], hover_color=t["hover"], border_color=t["border"], text_color=t["text_main"]
-        )
+        self.lbl_build_btn.configure(fg_color=t["accent"], hover_color=t["accent_hover"], text_color=t["accent_text"])
         self.right_panel.configure(fg_color=t["bg_sidebar"], border_color=t["border"])
         self.firms_header_lbl.configure(text_color=t["title_accent1"])
 
@@ -1952,10 +2506,18 @@ class SpecBuilderApp(ctk.CTk):
         self.log_box.insert("end", f"[{ts}] {msg}\n")
         self.log_box.see("end")
 
-    def _set_status(self, msg: str, color: str = None):
+    def _append_label_log(self, msg: str):
+        ts = datetime.now().strftime("%H:%M:%S")
+        self.lbl_log_box.insert("end", f"[{ts}] {msg}\n")
+        self.lbl_log_box.see("end")
+
+    def _set_status(self, msg: str, color: str = None, target: str = "spec"):
         c = color or self.t["accent"]
         self.after(0, lambda: self.status_badge.configure(text=f"● {msg}", text_color=c))
-        self.after(0, lambda: self._append_log(msg))
+        if target == "labels":
+            self.after(0, lambda: self._append_label_log(msg))
+        else:
+            self.after(0, lambda: self._append_log(msg))
 
     def _render_client_list(self, query: str):
         for widget in self.clients_scroll.winfo_children():
@@ -2030,10 +2592,12 @@ class SpecBuilderApp(ctk.CTk):
         self._set_calc_picker_visible(False)
 
     def _select_client(self, client_name: str):
-        if self.active_tab != "spec":
+        if self.active_tab == "history":
             self._switch_tab("spec")
         self.selected_client = client_name
         self.selected_firm_lbl.configure(text=client_name)
+        self.lbl_firm_title.configure(text=client_name)
+
         t = self.t
         for name, btn in self.client_buttons.items():
             is_sel = name == client_name
@@ -2043,6 +2607,8 @@ class SpecBuilderApp(ctk.CTk):
                 text_color=t["sel_text"] if is_sel else t["text_main"],
                 font=ctk.CTkFont(size=12, weight="bold" if is_sel else "normal"),
             )
+
+        # Обновляем данные вкладки «Спецификация»
         spec_folder = os.path.join(CFG["specs_root"], client_name)
         try:
             last_num, last_file = find_latest_spec(spec_folder)
@@ -2058,6 +2624,15 @@ class SpecBuilderApp(ctk.CTk):
         self._update_calc_bar_style()
         self._set_calc_picker_visible(guessed == "(не выбрана)")
 
+        # Обновляем данные вкладки «Этикетки»
+        g_issued = guess_best_entry(client_name, self.all_label_issued, self.label_issued_mapping)
+        g_form = guess_best_entry(client_name, self.all_label_forms, self.label_forms_mapping)
+        self.selected_label_issued = g_issued
+        self.selected_label_form = g_form
+        self.lbl_issued_var.set(g_issued)
+        self.lbl_form_var.set(g_form)
+        self._update_label_party_preview()
+
     def _open_selected_spec_folder(self):
         folder = os.path.join(CFG["specs_root"], self.selected_client) if self.selected_client else CFG["specs_root"]
         if os.path.isdir(folder):
@@ -2072,9 +2647,12 @@ class SpecBuilderApp(ctk.CTk):
     def _reload_all_folders(self):
         self._load_folders()
         self._render_client_list(self.search_var.get())
+        self.lbl_issued_menu.configure(values=["(не выбрана)"] + self.all_label_issued)
+        self.lbl_form_menu.configure(values=["(не выбрана)"] + self.all_label_forms)
         if self.calc_picker_open:
             self._render_calc_list(self.calc_search_var.get())
-        self._append_log("Списки папок обновлены.")
+        self._append_log("Списки папок и реестров обновлены.")
+        self._append_label_log("Списки папок и реестров обновлены.")
 
     def _on_start_build(self, from_clipboard_only: bool = False):
         if not self.selected_client:
@@ -2102,17 +2680,55 @@ class SpecBuilderApp(ctk.CTk):
                 res = build_specification(
                     CFG, self.selected_client, calc_folder_name, inv_num, new_spec_num,
                     use_open, from_clipboard_only,
-                    lambda m: self._set_status(m, self.t["title_accent1"]),
+                    lambda m: self._set_status(m, self.t["title_accent1"], "spec"),
                 )
-                self._set_status(f"Готово! Открыт Excel: {os.path.basename(res)}", self.t["accent"])
+                self._set_status(f"Готово! Открыт Excel: {os.path.basename(res)}", self.t["accent"], "spec")
                 self.after(0, self._refresh_history_days)
             except Exception as e:
-                self._set_status(f"Ошибка: {e}", "#ef4444")
+                self._set_status(f"Ошибка: {e}", "#ef4444", "spec")
                 self.after(0, self.deiconify)
                 self.after(0, lambda err=str(e): messagebox.showerror("Ошибка", err))
             finally:
                 self.after(0, lambda: self.build_btn.configure(state="normal", text="СОБРАТЬ СПЕЦИФИКАЦИЮ И ОТКРЫТЬ EXCEL"))
                 self.after(0, lambda: self.clip_btn.configure(state="normal"))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_start_labels_build(self, from_clipboard_only: bool = False):
+        if not self.selected_client:
+            messagebox.showwarning("Внимание", "Сначала выберите фирму в списке справа.")
+            return
+        inv_num = clean_invoice_number(self.lbl_inv_var.get())
+        if not inv_num:
+            messagebox.showwarning("Внимание", "Введите номер счёта из 1С (например, 711).")
+            return
+
+        issued_file = self.lbl_issued_var.get().strip()
+        form_folder = self.lbl_form_var.get().strip()
+        use_open = self.lbl_use_open_form
+
+        self.lbl_build_btn.configure(state="disabled", text="ФОРМИРУЕМ ЭТИКЕТКИ...")
+        self.lbl_clip_btn.configure(state="disabled")
+        if not from_clipboard_only:
+            self.iconify()
+
+        def worker():
+            try:
+                res = build_labels(
+                    CFG, self.selected_client, issued_file, form_folder, inv_num,
+                    use_open, from_clipboard_only,
+                    lambda m: self._set_status(m, self.t["title_accent1"], "labels"),
+                )
+                self._set_status(f"Готово! Этикеток: {res['count']} шт.", self.t["accent"], "labels")
+                self.after(0, self._update_label_party_preview)
+                self.after(0, self._refresh_history_days)
+            except Exception as e:
+                self._set_status(f"Ошибка: {e}", "#ef4444", "labels")
+                self.after(0, self.deiconify)
+                self.after(0, lambda err=str(e): messagebox.showerror("Ошибка", err))
+            finally:
+                self.after(0, lambda: self.lbl_build_btn.configure(state="normal", text="СОБРАТЬ ЭТИКЕТКИ И ЗАПИСАТЬ В РЕЕСТР"))
+                self.after(0, lambda: self.lbl_clip_btn.configure(state="normal"))
 
         threading.Thread(target=worker, daemon=True).start()
 
