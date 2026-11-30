@@ -18,6 +18,7 @@ import win32api
 import win32clipboard
 import win32com.client
 import win32con
+import win32print
 import win32timezone
 import xlrd
 from num2words import num2words
@@ -512,6 +513,102 @@ def bring_excel_to_front(excel, filepath: str):
             os.startfile(filepath)
         except Exception:
             pass
+
+
+# =============================================================================
+# ПЕЧАТЬ ЭТИКЕТОК (WORD И EXCEL — ВСЕ СРАЗУ ИЛИ ПО ОДНОЙ)
+# =============================================================================
+def get_installed_printers():
+    printers = []
+    default_printer = ""
+    try:
+        default_printer = win32print.GetDefaultPrinter() or ""
+    except Exception:
+        pass
+    try:
+        flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
+        for p in win32print.EnumPrinters(flags):
+            name = p[2]
+            if name and name not in printers:
+                printers.append(name)
+    except Exception:
+        pass
+    if default_printer and default_printer not in printers:
+        printers.insert(0, default_printer)
+    if not printers:
+        printers = ["(Принтер по умолчанию)"]
+    if not default_printer:
+        default_printer = printers[0]
+    return printers, default_printer
+
+
+def print_label_files(filepaths: list, printer_name: str, copies: int, mode: str, progress_cb=None):
+    """Печатает список Word (.doc/.docx) или Excel (.xls/.xlsx) этикеток через изолированный COM-экземпляр."""
+    valid_files = [fp for fp in filepaths if fp and os.path.isfile(fp)]
+    if not valid_files:
+        raise RuntimeError("Файлы для печати не найдены на диске.")
+
+    copies = max(1, int(copies))
+    use_printer = printer_name if (printer_name and printer_name != "(Принтер по умолчанию)") else ""
+
+    pythoncom.CoInitialize()
+    try:
+        if mode == "word":
+            word = win32com.client.DispatchEx("Word.Application")
+            word.Visible = False
+            word.DisplayAlerts = 0
+            try:
+                if use_printer:
+                    try:
+                        word.ActivePrinter = use_printer
+                    except Exception:
+                        pass
+                total = len(valid_files)
+                for idx, fp in enumerate(valid_files, start=1):
+                    if progress_cb:
+                        progress_cb(idx, total, fp, "printing")
+                    doc = word.Documents.Open(fp, ReadOnly=True)
+                    try:
+                        doc.PrintOut(Background=False, Copies=copies)
+                    finally:
+                        doc.Close(False)
+                    if progress_cb:
+                        progress_cb(idx, total, fp, "done")
+            finally:
+                try:
+                    word.Quit(False)
+                except Exception:
+                    pass
+        else:
+            excel = win32com.client.DispatchEx("Excel.Application")
+            excel.Visible = False
+            excel.DisplayAlerts = False
+            try:
+                total = len(valid_files)
+                for idx, fp in enumerate(valid_files, start=1):
+                    if progress_cb:
+                        progress_cb(idx, total, fp, "printing")
+                    wb = excel.Workbooks.Open(fp, ReadOnly=True)
+                    try:
+                        ws = wb.Sheets(1)
+                        if use_printer:
+                            try:
+                                ws.PrintOut(Copies=copies, ActivePrinter=use_printer)
+                            except Exception:
+                                ws.PrintOut(Copies=copies)
+                        else:
+                            ws.PrintOut(Copies=copies)
+                    finally:
+                        wb.Close(False)
+                    if progress_cb:
+                        progress_cb(idx, total, fp, "done")
+            finally:
+                try:
+                    excel.Quit()
+                except Exception:
+                    pass
+    finally:
+        pythoncom.CoUninitialize()
 
 
 # =============================================================================
@@ -1921,7 +2018,170 @@ def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_f
 
 
 # =============================================================================
-# ПРИЛОЖЕНИЕ (ДИНАМИЧЕСКИЙ СПРАВОЧНИК + ВЫБОР МЕСЯЦА/ГОДА ДЛЯ ВСЕХ ЭТИКЕТОК)
+# ОКНО ПЕЧАТИ ЭТИКЕТОК (ВСЕ СРАЗУ ИЛИ ПО ОДНОЙ)
+# =============================================================================
+class LabelPrintDialog(ctk.CTkToplevel):
+    def __init__(self, parent, files: list, mode: str, title_text: str):
+        super().__init__(parent)
+        self.parent = parent
+        self.t = parent.t
+        self.files = list(files)
+        self.mode = mode  # "word" или "excel"
+        self.is_printing = False
+        self.row_status_labels = {}
+        self.row_print_btns = {}
+
+        self.title(title_text)
+        w, h = 620, 520
+        px = parent.winfo_x() + max(40, (parent.winfo_width() - w) // 2)
+        py = parent.winfo_y() + max(30, (parent.winfo_height() - h) // 2)
+        self.geometry(f"{w}x{h}+{px}+{py}")
+        self.minsize(520, 400)
+        self.configure(fg_color=self.t["bg_app"])
+        self.transient(parent)
+        self.grab_set()
+
+        printers, default_printer = get_installed_printers()
+
+        # Верхняя карточка: принтер + копии
+        top_card = ctk.CTkFrame(self, fg_color=self.t["bg_card"], border_color=self.t["border"], border_width=1, corner_radius=12)
+        top_card.pack(fill="x", padx=14, pady=(14, 10))
+
+        hdr = ctk.CTkLabel(
+            top_card, text=f"🖨️  {title_text} ({len(self.files)} шт.)",
+            text_color=self.t["title_accent2"], font=ctk.CTkFont(size=13, weight="bold"),
+        )
+        hdr.pack(anchor="w", padx=14, pady=(10, 8))
+
+        pgrid = ctk.CTkFrame(top_card, fg_color="transparent")
+        pgrid.pack(fill="x", padx=14, pady=(0, 12))
+        pgrid.grid_columnconfigure(0, weight=1)
+        pgrid.grid_columnconfigure(1, weight=0)
+
+        ctk.CTkLabel(pgrid, text="Принтер:", text_color=self.t["text_muted"], font=ctk.CTkFont(size=11)).grid(row=0, column=0, sticky="w", pady=(0, 2))
+        ctk.CTkLabel(pgrid, text="Копий:", text_color=self.t["text_muted"], font=ctk.CTkFont(size=11)).grid(row=0, column=1, sticky="w", padx=(10, 0), pady=(0, 2))
+
+        self.printer_var = ctk.StringVar(value=default_printer)
+        self.printer_menu = ctk.CTkOptionMenu(
+            pgrid, values=printers, variable=self.printer_var, height=34, corner_radius=8,
+            fg_color=self.t["bg_input"], button_color=self.t["accent"], button_hover_color=self.t["accent_hover"],
+            text_color=self.t["text_main"], dropdown_fg_color=self.t["bg_card"],
+            dropdown_hover_color=self.t["hover"], dropdown_text_color=self.t["text_main"],
+            font=ctk.CTkFont(size=12, weight="bold"),
+        )
+        self.printer_menu.grid(row=1, column=0, sticky="ew")
+
+        self.copies_var = ctk.StringVar(value="1")
+        self.copies_menu = ctk.CTkOptionMenu(
+            pgrid, values=["1", "2", "3", "4", "5"], variable=self.copies_var, width=78, height=34, corner_radius=8,
+            fg_color=self.t["bg_input"], button_color=self.t["accent"], button_hover_color=self.t["accent_hover"],
+            text_color=self.t["text_main"], dropdown_fg_color=self.t["bg_card"],
+            dropdown_hover_color=self.t["hover"], dropdown_text_color=self.t["text_main"],
+            font=ctk.CTkFont(size=12, weight="bold"),
+        )
+        self.copies_menu.grid(row=1, column=1, padx=(10, 0))
+
+        # Кнопка «Распечатать ВСЕ сразу»
+        self.print_all_btn = ctk.CTkButton(
+            self, text=f"🖨️   РАСПЕЧАТАТЬ ВСЕ СРАЗУ ({len(self.files)} ШТ.)", height=44, corner_radius=10,
+            fg_color=self.t["accent"], hover_color=self.t["accent_hover"], text_color=self.t["accent_text"],
+            font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
+            command=lambda: self._start_print(self.files),
+        )
+        self.print_all_btn.pack(fill="x", padx=14, pady=(0, 8))
+
+        self.status_lbl = ctk.CTkLabel(
+            self, text="Можно распечатать все сразу или по одной кнопкой 🖨️ справа от файла.",
+            text_color=self.t["text_muted"], font=ctk.CTkFont(size=12),
+        )
+        self.status_lbl.pack(anchor="w", padx=16, pady=(0, 6))
+
+        # Список этикеток
+        list_scroll = ctk.CTkScrollableFrame(self, fg_color=self.t["bg_card"], border_color=self.t["border"], border_width=1, corner_radius=12)
+        list_scroll.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+
+        for idx, fp in enumerate(self.files, start=1):
+            row = ctk.CTkFrame(list_scroll, fg_color=self.t["bg_input"], border_color=self.t["border"], border_width=1, corner_radius=8)
+            row.pack(fill="x", padx=6, pady=3)
+
+            st_lbl = ctk.CTkLabel(row, text="⬜", width=26, font=ctk.CTkFont(size=13))
+            st_lbl.pack(side="left", padx=(8, 4), pady=6)
+            self.row_status_labels[fp] = st_lbl
+
+            name_lbl = ctk.CTkLabel(
+                row, text=f"{idx}.  {os.path.basename(fp)}", anchor="w",
+                text_color=self.t["text_main"], font=ctk.CTkFont(size=12, weight="bold"),
+            )
+            name_lbl.pack(side="left", fill="x", expand=True, padx=4, pady=6)
+
+            open_btn = ctk.CTkButton(
+                row, text="📂", width=36, height=28, corner_radius=6, border_width=1,
+                fg_color=self.t["bg_card"], hover_color=self.t["hover"],
+                border_color=self.t["border"], text_color=self.t["text_main"],
+                font=ctk.CTkFont(size=12), command=lambda p=fp: self._open_file(p),
+            )
+            open_btn.pack(side="right", padx=(4, 8), pady=5)
+
+            pbtn = ctk.CTkButton(
+                row, text="🖨️", width=44, height=28, corner_radius=6,
+                fg_color=self.t["sel_bg"], hover_color=self.t["accent_hover"],
+                border_width=1, border_color=self.t["accent"], text_color=self.t["sel_text"],
+                font=ctk.CTkFont(size=12, weight="bold"), command=lambda p=fp: self._start_print([p]),
+            )
+            pbtn.pack(side="right", padx=(4, 0), pady=5)
+            self.row_print_btns[fp] = pbtn
+
+    def _open_file(self, fp: str):
+        if fp and os.path.isfile(fp):
+            os.startfile(fp)
+        else:
+            messagebox.showwarning("Файл не найден", f"Файл не найден:\n{fp}", parent=self)
+
+    def _set_controls_state(self, state: str):
+        self.print_all_btn.configure(state=state)
+        for btn in self.row_print_btns.values():
+            btn.configure(state=state)
+
+    def _start_print(self, target_files: list):
+        if self.is_printing:
+            return
+        self.is_printing = True
+        printer = self.printer_var.get()
+        copies = int(self.copies_var.get())
+        self._set_controls_state("disabled")
+        self.status_lbl.configure(text="Подготовка к печати...", text_color=self.t["title_accent1"])
+
+        def on_progress(idx, total, fp, phase):
+            fname = os.path.basename(fp)
+            if phase == "printing":
+                self.after(0, lambda: self.status_lbl.configure(
+                    text=f"Печатаем ({idx}/{total}): {fname}...", text_color=self.t["title_accent1"]
+                ))
+                if fp in self.row_status_labels:
+                    self.after(0, lambda p=fp: self.row_status_labels[p].configure(text="⏳"))
+            else:
+                if fp in self.row_status_labels:
+                    self.after(0, lambda p=fp: self.row_status_labels[p].configure(text="✅"))
+
+        def worker():
+            try:
+                print_label_files(target_files, printer, copies, self.mode, progress_cb=on_progress)
+                self.after(0, lambda: self.status_lbl.configure(
+                    text=f"✅ Отправлено на печать: {len(target_files)} шт. (копий: {copies})",
+                    text_color=self.t["accent"],
+                ))
+            except Exception as e:
+                self.after(0, lambda err=str(e): self.status_lbl.configure(text=f"Ошибка печати: {err}", text_color="#ef4444"))
+                self.after(0, lambda err=str(e): messagebox.showerror("Ошибка печати", err, parent=self))
+            finally:
+                self.is_printing = False
+                self.after(0, lambda: self._set_controls_state("normal"))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+
+# =============================================================================
+# ПРИЛОЖЕНИЕ (ДИНАМИЧЕСКИЙ СПРАВОЧНИК + МЕСЯЦ/ГОД + ПЕЧАТЬ ЭТИКЕТОК)
 # =============================================================================
 class SpecBuilderApp(ctk.CTk):
     def __init__(self):
@@ -1959,6 +2219,8 @@ class SpecBuilderApp(ctk.CTk):
         self.selected_label_form = "(не выбрана)"
         self.selected_mars_issued = "(не выбрана)"
         self.selected_mars_form = "(не выбрана)"
+        self.last_label_docs = []
+        self.last_mars_files = []
         self.calc_picker_open = False
         self.use_open_form = False
         self.lbl_use_open_form = False
@@ -2395,6 +2657,7 @@ class SpecBuilderApp(ctk.CTk):
         lbtn_row.grid(row=1, column=0, sticky="ew", pady=(8, 0))
         lbtn_row.grid_columnconfigure(0, weight=3)
         lbtn_row.grid_columnconfigure(1, weight=1)
+        lbtn_row.grid_columnconfigure(2, weight=1)
 
         self.lbl_build_btn = ctk.CTkButton(
             lbtn_row, text="СОБРАТЬ ЭТИКЕТКИ И ЗАПИСАТЬ В РЕЕСТР", height=46, corner_radius=10,
@@ -2403,12 +2666,19 @@ class SpecBuilderApp(ctk.CTk):
         )
         self.lbl_build_btn.grid(row=0, column=0, sticky="ew", padx=(0, 8))
 
+        self.lbl_print_btn = ctk.CTkButton(
+            lbtn_row, text="🖨️ Печать", height=46, corner_radius=10, border_width=2,
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            command=self._open_labels_print_dialog,
+        )
+        self.lbl_print_btn.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+
         self.lbl_clip_btn = ctk.CTkButton(
-            lbtn_row, text="📋 Вставить из буфера", height=46, corner_radius=10, border_width=1,
+            lbtn_row, text="📋 Из буфера", height=46, corner_radius=10, border_width=1,
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=lambda: self._on_start_labels_build(from_clipboard_only=True),
         )
-        self.lbl_clip_btn.grid(row=0, column=1, sticky="ew")
+        self.lbl_clip_btn.grid(row=0, column=2, sticky="ew")
 
         # === ЦЕНТРАЛЬНАЯ КОЛОНКА 3: «ЭТИКЕТКИ МАРС» (EXCEL ПСИ + ЭТИКЕТКА) ===
         self.mars_container = ctk.CTkFrame(self, fg_color="transparent")
@@ -2527,6 +2797,7 @@ class SpecBuilderApp(ctk.CTk):
         mbtn_row.grid(row=1, column=0, sticky="ew", pady=(8, 0))
         mbtn_row.grid_columnconfigure(0, weight=3)
         mbtn_row.grid_columnconfigure(1, weight=1)
+        mbtn_row.grid_columnconfigure(2, weight=1)
 
         self.mars_build_btn = ctk.CTkButton(
             mbtn_row, text="СОБРАТЬ ЭТИКЕТКИ МАРС И ЗАПИСАТЬ В РЕЕСТР", height=46, corner_radius=10,
@@ -2535,12 +2806,19 @@ class SpecBuilderApp(ctk.CTk):
         )
         self.mars_build_btn.grid(row=0, column=0, sticky="ew", padx=(0, 8))
 
+        self.mars_print_btn = ctk.CTkButton(
+            mbtn_row, text="🖨️ Печать", height=46, corner_radius=10, border_width=2,
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            command=self._open_mars_print_dialog,
+        )
+        self.mars_print_btn.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+
         self.mars_clip_btn = ctk.CTkButton(
-            mbtn_row, text="📋 Вставить из буфера", height=46, corner_radius=10, border_width=1,
+            mbtn_row, text="📋 Из буфера", height=46, corner_radius=10, border_width=1,
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=lambda: self._on_start_mars_build(from_clipboard_only=True),
         )
-        self.mars_clip_btn.grid(row=0, column=1, sticky="ew")
+        self.mars_clip_btn.grid(row=0, column=2, sticky="ew")
 
         # === ЦЕНТРАЛЬНАЯ КОЛОНКА 4: «ИСТОРИЯ ПО ДНЯМ» ===
         self.history_container = ctk.CTkFrame(self, fg_color="transparent")
@@ -2635,6 +2913,29 @@ class SpecBuilderApp(ctk.CTk):
 
         self.clients_scroll = ctk.CTkScrollableFrame(self.right_panel, corner_radius=12, border_width=1)
         self.clients_scroll.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+
+    # =========================================================================
+    # ОКНА ПЕЧАТИ
+    # =========================================================================
+    def _open_labels_print_dialog(self):
+        files = [fp for fp in self.last_label_docs if fp and os.path.isfile(fp)]
+        if not files:
+            messagebox.showinfo(
+                "Печать этикеток",
+                "Сначала соберите этикетки — сразу после сборки здесь появится список всех созданных файлов для печати.",
+            )
+            return
+        LabelPrintDialog(self, files, mode="word", title_text="Печать этикеток (Word)")
+
+    def _open_mars_print_dialog(self):
+        files = [fp for fp in self.last_mars_files if fp and os.path.isfile(fp)]
+        if not files:
+            messagebox.showinfo(
+                "Печать этикеток Марс",
+                "Сначала соберите этикетки Марс — после этого можно внести P11/P13, сохранить и нажать «Печать».",
+            )
+            return
+        LabelPrintDialog(self, files, mode="excel", title_text="Печать этикеток Марс (Excel)")
 
     # =========================================================================
     # НАВИГАЦИЯ И ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК
@@ -3117,6 +3418,12 @@ class SpecBuilderApp(ctk.CTk):
         ):
             btn.configure(fg_color=t["bg_card"], hover_color=t["hover"], border_color=t["border"], text_color=t["text_main"])
 
+        for pbtn in (self.lbl_print_btn, self.mars_print_btn):
+            pbtn.configure(
+                fg_color=t["toggle_off_bg"], hover_color=t["toggle_off_hover"],
+                border_color=t["toggle_off_border"], text_color=t["toggle_off_text"],
+            )
+
         self._update_calc_bar_style()
         for ent in (self.calc_search_entry, self.spec_entry, self.inv_entry, self.lbl_inv_entry, self.mars_inv_entry, self.search_entry):
             ent.configure(fg_color=t["bg_input"], border_color=t["border"], text_color=t["text_main"])
@@ -3392,6 +3699,7 @@ class SpecBuilderApp(ctk.CTk):
 
         self.lbl_build_btn.configure(state="disabled", text="ФОРМИРУЕМ ЭТИКЕТКИ...")
         self.lbl_clip_btn.configure(state="disabled")
+        self.lbl_print_btn.configure(state="disabled")
         if not from_clipboard_only:
             self.iconify()
 
@@ -3403,9 +3711,13 @@ class SpecBuilderApp(ctk.CTk):
                     lambda m: self._set_status(m, self.t["title_accent1"], "labels"),
                     mfg_month=mfg_month, mfg_year=mfg_year,
                 )
+                docs = res.get("created_docs", [])
+                self.last_label_docs = docs
                 self._set_status(f"Готово! Этикеток: {res['count']} шт.", self.t["accent"], "labels")
                 self.after(0, self._update_label_party_preview)
                 self.after(0, self._refresh_history_days)
+                if docs:
+                    self.after(0, lambda cnt=len(docs): self.lbl_print_btn.configure(text=f"🖨️ Печать ({cnt})"))
             except Exception as e:
                 self._set_status(f"Ошибка: {e}", "#ef4444", "labels")
                 self.after(0, self.deiconify)
@@ -3413,6 +3725,7 @@ class SpecBuilderApp(ctk.CTk):
             finally:
                 self.after(0, lambda: self.lbl_build_btn.configure(state="normal", text="СОБРАТЬ ЭТИКЕТКИ И ЗАПИСАТЬ В РЕЕСТР"))
                 self.after(0, lambda: self.lbl_clip_btn.configure(state="normal"))
+                self.after(0, lambda: self.lbl_print_btn.configure(state="normal"))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -3430,6 +3743,7 @@ class SpecBuilderApp(ctk.CTk):
 
         self.mars_build_btn.configure(state="disabled", text="ФОРМИРУЕМ ЭТИКЕТКИ МАРС...")
         self.mars_clip_btn.configure(state="disabled")
+        self.mars_print_btn.configure(state="disabled")
         if not from_clipboard_only:
             self.iconify()
 
@@ -3441,9 +3755,13 @@ class SpecBuilderApp(ctk.CTk):
                     lambda m: self._set_status(m, self.t["title_accent1"], "mars"),
                     mfg_month=mfg_month, mfg_year=mfg_year,
                 )
+                files = res.get("created_files", [])
+                self.last_mars_files = files
                 self._set_status(f"Готово! Этикеток Марс: {res['count']} шт.", self.t["accent"], "mars")
                 self.after(0, self._update_mars_party_preview)
                 self.after(0, self._refresh_history_days)
+                if files:
+                    self.after(0, lambda cnt=len(files): self.mars_print_btn.configure(text=f"🖨️ Печать ({cnt})"))
             except Exception as e:
                 self._set_status(f"Ошибка: {e}", "#ef4444", "mars")
                 self.after(0, self.deiconify)
@@ -3451,6 +3769,7 @@ class SpecBuilderApp(ctk.CTk):
             finally:
                 self.after(0, lambda: self.mars_build_btn.configure(state="normal", text="СОБРАТЬ ЭТИКЕТКИ МАРС И ЗАПИСАТЬ В РЕЕСТР"))
                 self.after(0, lambda: self.mars_clip_btn.configure(state="normal"))
+                self.after(0, lambda: self.mars_print_btn.configure(state="normal"))
 
         threading.Thread(target=worker, daemon=True).start()
 
