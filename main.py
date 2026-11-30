@@ -54,8 +54,8 @@ THEMES = {
     "Тёмная ночь": {
         "mode": "dark", "bg_app": "#0f1216", "bg_sidebar": "#13171d", "bg_card": "#181d24",
         "bg_input": "#10141a", "border": "#262d38", "accent": "#10b981", "accent_hover": "#059669",
-        "accent_text": "#052e16", "sel_bg": "#163529", "sel_text": "#34d399", "hover": "#1f2937",
-        "title_accent1": "#f59e0b", "title_accent2": "#38bdf8", "title_accent3": "#10b981",
+        "accent_text": "#052e16", "sel_bg": "#0d2e22", "sel_text": "#34d399", "hover": "#1f2937",
+        "neon_border": "#00ffaa", "title_accent1": "#f59e0b", "title_accent2": "#38bdf8", "title_accent3": "#10b981",
         "text_main": "#f1f5f9", "text_muted": "#94a3b8", "badge_bg": "#1d2430",
         "toggle_off_bg": "#1e3a5f", "toggle_off_hover": "#254b7a", "toggle_off_border": "#38bdf8",
         "toggle_off_text": "#e0f2fe", "toggle_on_bg": "#d97706", "toggle_on_hover": "#b45309",
@@ -64,8 +64,8 @@ THEMES = {
     "Светлая классика": {
         "mode": "light", "bg_app": "#f1f5f9", "bg_sidebar": "#ffffff", "bg_card": "#ffffff",
         "bg_input": "#f8fafc", "border": "#cbd5e1", "accent": "#16a34a", "accent_hover": "#15803d",
-        "accent_text": "#ffffff", "sel_bg": "#dcfce7", "sel_text": "#166534", "hover": "#e2e8f0",
-        "title_accent1": "#d97706", "title_accent2": "#0284c7", "title_accent3": "#16a34a",
+        "accent_text": "#ffffff", "sel_bg": "#dcfce7", "sel_text": "#15803d", "hover": "#e2e8f0",
+        "neon_border": "#16a34a", "title_accent1": "#d97706", "title_accent2": "#0284c7", "title_accent3": "#16a34a",
         "text_main": "#0f172a", "text_muted": "#475569", "badge_bg": "#f1f5f9",
         "toggle_off_bg": "#e0f2fe", "toggle_off_hover": "#bae6fd", "toggle_off_border": "#0284c7",
         "toggle_off_text": "#0c4a6e", "toggle_on_bg": "#d97706", "toggle_on_hover": "#b45309",
@@ -74,8 +74,8 @@ THEMES = {
     "Изумруд СДЭК": {
         "mode": "dark", "bg_app": "#0b1410", "bg_sidebar": "#0f1c16", "bg_card": "#13241c",
         "bg_input": "#0c1712", "border": "#1f3b2e", "accent": "#1ab248", "accent_hover": "#15963c",
-        "accent_text": "#04210c", "sel_bg": "#163d25", "sel_text": "#4ade80", "hover": "#1a3327",
-        "title_accent1": "#4ade80", "title_accent2": "#34d399", "title_accent3": "#1ab248",
+        "accent_text": "#04210c", "sel_bg": "#113821", "sel_text": "#4ade80", "hover": "#1a3327",
+        "neon_border": "#22ff66", "title_accent1": "#4ade80", "title_accent2": "#34d399", "title_accent3": "#1ab248",
         "text_main": "#ecfdf5", "text_muted": "#86efac", "badge_bg": "#163024",
         "toggle_off_bg": "#1e3a5f", "toggle_off_hover": "#254b7a", "toggle_off_border": "#38bdf8",
         "toggle_off_text": "#e0f2fe", "toggle_on_bg": "#d97706", "toggle_on_hover": "#b45309",
@@ -84,8 +84,8 @@ THEMES = {
     "Глубокий океан": {
         "mode": "dark", "bg_app": "#0a1320", "bg_sidebar": "#0e1a2b", "bg_card": "#132238",
         "bg_input": "#0b1626", "border": "#1e3554", "accent": "#0ea5e9", "accent_hover": "#0284c7",
-        "accent_text": "#082f49", "sel_bg": "#13344f", "sel_text": "#38bdf8", "hover": "#1b2e4a",
-        "title_accent1": "#38bdf8", "title_accent2": "#818cf8", "title_accent3": "#22d3ee",
+        "accent_text": "#082f49", "sel_bg": "#0f2e4a", "sel_text": "#38bdf8", "hover": "#1b2e4a",
+        "neon_border": "#00d4ff", "title_accent1": "#38bdf8", "title_accent2": "#818cf8", "title_accent3": "#22d3ee",
         "text_main": "#f0f9ff", "text_muted": "#94a3b8", "badge_bg": "#172942",
         "toggle_off_bg": "#312e81", "toggle_off_hover": "#3730a3", "toggle_off_border": "#818cf8",
         "toggle_off_text": "#e0e7ff", "toggle_on_bg": "#d97706", "toggle_on_hover": "#b45309",
@@ -94,8 +94,8 @@ THEMES = {
     "Графит и золото": {
         "mode": "dark", "bg_app": "#17171a", "bg_sidebar": "#1e1e22", "bg_card": "#242429",
         "bg_input": "#19191d", "border": "#36363d", "accent": "#eab308", "accent_hover": "#ca8a04",
-        "accent_text": "#1c1917", "sel_bg": "#383018", "sel_text": "#facc15", "hover": "#2d2d34",
-        "title_accent1": "#facc15", "title_accent2": "#fbbf24", "title_accent3": "#eab308",
+        "accent_text": "#1c1917", "sel_bg": "#332a12", "sel_text": "#facc15", "hover": "#2d2d34",
+        "neon_border": "#ffd700", "title_accent1": "#facc15", "title_accent2": "#fbbf24", "title_accent3": "#eab308",
         "text_main": "#fafaf9", "text_muted": "#a8a29e", "badge_bg": "#2b2b31",
         "toggle_off_bg": "#1e3a5f", "toggle_off_hover": "#254b7a", "toggle_off_border": "#38bdf8",
         "toggle_off_text": "#e0f2fe", "toggle_on_bg": "#16a34a", "toggle_on_hover": "#15803d",
@@ -104,8 +104,8 @@ THEMES = {
     "Чёрное золото": {
         "mode": "dark", "bg_app": "#09090b", "bg_sidebar": "#111114", "bg_card": "#16161a",
         "bg_input": "#0d0d10", "border": "#2e2718", "accent": "#d4af37", "accent_hover": "#b8952a",
-        "accent_text": "#09090b", "sel_bg": "#2b2412", "sel_text": "#f3d267", "hover": "#221e15",
-        "title_accent1": "#f3d267", "title_accent2": "#d4af37", "title_accent3": "#eab308",
+        "accent_text": "#09090b", "sel_bg": "#261f0e", "sel_text": "#f3d267", "hover": "#221e15",
+        "neon_border": "#ffdf5d", "title_accent1": "#f3d267", "title_accent2": "#d4af37", "title_accent3": "#eab308",
         "text_main": "#fefce8", "text_muted": "#a1a1aa", "badge_bg": "#1d1a12",
         "toggle_off_bg": "#1e3a5f", "toggle_off_hover": "#254b7a", "toggle_off_border": "#38bdf8",
         "toggle_off_text": "#e0f2fe", "toggle_on_bg": "#16a34a", "toggle_on_hover": "#15803d",
@@ -115,7 +115,7 @@ THEMES = {
         "mode": "light", "bg_app": "#f5efe6", "bg_sidebar": "#fbf8f3", "bg_card": "#fffdf9",
         "bg_input": "#f7f1e8", "border": "#dfd3c3", "accent": "#b45309", "accent_hover": "#92400e",
         "accent_text": "#ffffff", "sel_bg": "#f3e5d0", "sel_text": "#78350f", "hover": "#ede2d2",
-        "title_accent1": "#b45309", "title_accent2": "#0f766e", "title_accent3": "#92400e",
+        "neon_border": "#d97706", "title_accent1": "#b45309", "title_accent2": "#0f766e", "title_accent3": "#92400e",
         "text_main": "#292524", "text_muted": "#78716c", "badge_bg": "#f2e8da",
         "toggle_off_bg": "#e0f2fe", "toggle_off_hover": "#bae6fd", "toggle_off_border": "#0284c7",
         "toggle_off_text": "#0c4a6e", "toggle_on_bg": "#15803d", "toggle_on_hover": "#166534",
@@ -162,6 +162,15 @@ def load_history() -> list:
     return []
 
 
+def save_history(hist: list):
+    try:
+        os.makedirs(SETTINGS_DIR, exist_ok=True)
+        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(hist[:500], f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
 def append_history_entry(client: str, spec_num, invoice_num: str, filepath: str, kind: str = "spec"):
     now = datetime.now()
     entry = {
@@ -175,13 +184,7 @@ def append_history_entry(client: str, spec_num, invoice_num: str, filepath: str,
     }
     hist = load_history()
     hist.insert(0, entry)
-    hist = hist[:500]
-    try:
-        os.makedirs(SETTINGS_DIR, exist_ok=True)
-        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(hist, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+    save_history(hist)
 
 
 # =============================================================================
@@ -1365,9 +1368,12 @@ def build_specification(cfg: dict, client_name: str, calc_folder_name: str, invo
         tbl_range = ws.Range(ws.Cells(start_row, 1), ws.Cells(last_data_row, 15))
         tbl_range.WrapText = True
         for border_id in (7, 8, 9, 10, 11, 12):
-            b = tbl_range.Borders(border_id)
-            b.LineStyle = 1
-            b.Weight = 2
+            try:
+                b = tbl_range.Borders(border_id)
+                b.LineStyle = 1
+                b.Weight = 2
+            except Exception:
+                pass
 
         for r in range(start_row, last_data_row + 1):
             ws.Rows(r).AutoFit()
@@ -1642,10 +1648,34 @@ def build_labels(cfg: dict, client_name: str, issued_file_name: str, form_folder
 
             end_r = start_r + len(prepared) - 1
             blk = ws.Range(ws.Cells(start_r, cols["inv"]), ws.Cells(end_r, cols["party"]))
-            for border_id in (7, 8, 9, 10, 11, 12):
-                b = blk.Borders(border_id)
-                b.LineStyle = 1
-                b.Weight = 2
+            try:
+                ws.Range(ws.Cells(last_non_empty, cols["inv"]), ws.Cells(last_non_empty, cols["party"])).Copy()
+                blk.PasteSpecial(Paste=-4122)
+                excel.CutCopyMode = False
+            except Exception:
+                pass
+
+            try:
+                blk.Font.Bold = True
+                blk.HorizontalAlignment = -4108
+                blk.VerticalAlignment = -4108
+            except Exception:
+                pass
+
+            for border_id in (11, 12):
+                try:
+                    b = blk.Borders(border_id)
+                    b.LineStyle = 1
+                    b.Weight = 2
+                except Exception:
+                    pass
+            for border_id in (7, 8, 9, 10):
+                try:
+                    b = blk.Borders(border_id)
+                    b.LineStyle = 1
+                    b.Weight = 3
+                except Exception:
+                    pass
 
             wb.Save()
             try:
@@ -1715,7 +1745,7 @@ def build_labels(cfg: dict, client_name: str, issued_file_name: str, form_folder
 
 
 # =============================================================================
-# ПРИЛОЖЕНИЕ (СПЕЦИФИКАЦИЯ + ЭТИКЕТКИ + ИСТОРИЯ ПО ДНЯМ)
+# ПРИЛОЖЕНИЕ (СПЕЦИФИКАЦИЯ + ЭТИКЕТКИ + РАЗДЕЛЬНАЯ ИСТОРИЯ ПО ДНЯМ С ОЧИСТКОЙ)
 # =============================================================================
 class SpecBuilderApp(ctk.CTk):
     def __init__(self):
@@ -1841,7 +1871,7 @@ class SpecBuilderApp(ctk.CTk):
         self.user_lbl.pack(side="left", padx=(0, 12), pady=6)
 
         # === ЛЕВОЕ МЕНЮ ===
-        self.left_nav = ctk.CTkFrame(self, width=185, corner_radius=0, border_width=1)
+        self.left_nav = ctk.CTkFrame(self, width=196, corner_radius=0, border_width=1)
         self.left_nav.grid(row=1, column=0, sticky="ns")
         self.left_nav.grid_propagate(False)
 
@@ -1849,46 +1879,61 @@ class SpecBuilderApp(ctk.CTk):
         self.nav_title.pack(anchor="w", padx=16, pady=(14, 6))
 
         self.nav_active_btn = ctk.CTkButton(
-            self.left_nav, text="📄  Спецификация", anchor="w", height=38,
+            self.left_nav, text="📄  Спецификация", anchor="w", height=38, corner_radius=10,
             font=ctk.CTkFont(size=13, weight="bold"), command=lambda: self._switch_tab("spec"),
         )
         self.nav_active_btn.pack(fill="x", padx=12, pady=3)
 
         self.nav_labels_btn = ctk.CTkButton(
-            self.left_nav, text="🏷️  Этикетки", anchor="w", height=38,
+            self.left_nav, text="🏷️  Этикетки", anchor="w", height=38, corner_radius=10,
             font=ctk.CTkFont(size=13), command=lambda: self._switch_tab("labels"),
         )
         self.nav_labels_btn.pack(fill="x", padx=12, pady=3)
 
         self.nav_history_btn = ctk.CTkButton(
-            self.left_nav, text="🕒  История по дням", anchor="w", height=38,
+            self.left_nav, text="🕒  История по дням", anchor="w", height=38, corner_radius=10,
             font=ctk.CTkFont(size=13), command=lambda: self._switch_tab("history"),
         )
         self.nav_history_btn.pack(fill="x", padx=12, pady=3)
 
+        self.nav_folders_title = ctk.CTkLabel(self.left_nav, text="ПАПКИ", font=ctk.CTkFont(size=11, weight="bold"))
+        self.nav_folders_title.pack(anchor="w", padx=16, pady=(12, 4))
+
         self.nav_spec_btn = ctk.CTkButton(
-            self.left_nav, text="📁  Папка Спец.", anchor="w", height=34, fg_color="transparent",
+            self.left_nav, text="📁  Папка Спец.", anchor="w", height=32, fg_color="transparent",
             font=ctk.CTkFont(size=12), command=self._open_selected_spec_folder,
         )
-        self.nav_spec_btn.pack(fill="x", padx=12, pady=(10, 2))
+        self.nav_spec_btn.pack(fill="x", padx=12, pady=2)
 
         self.nav_calc_btn = ctk.CTkButton(
-            self.left_nav, text="📊  Папка Расчёты", anchor="w", height=34, fg_color="transparent",
+            self.left_nav, text="📊  Папка Расчёты", anchor="w", height=32, fg_color="transparent",
             font=ctk.CTkFont(size=12), command=self._open_selected_calc_folder,
         )
         self.nav_calc_btn.pack(fill="x", padx=12, pady=2)
 
+        self.nav_label_issued_btn = ctk.CTkButton(
+            self.left_nav, text="📂  Выданные этикетки", anchor="w", height=32, fg_color="transparent",
+            font=ctk.CTkFont(size=12), command=self._open_label_issued_root,
+        )
+        self.nav_label_issued_btn.pack(fill="x", padx=12, pady=2)
+
+        self.nav_label_forms_btn = ctk.CTkButton(
+            self.left_nav, text="🗂️  Форма этикеток", anchor="w", height=32, fg_color="transparent",
+            font=ctk.CTkFont(size=12), command=self._open_selected_label_form_folder,
+        )
+        self.nav_label_forms_btn.pack(fill="x", padx=12, pady=2)
+
         self.nav_reload_btn = ctk.CTkButton(
-            self.left_nav, text="🔄  Обновить списки", anchor="w", height=34, fg_color="transparent",
+            self.left_nav, text="🔄  Обновить списки", anchor="w", height=32, fg_color="transparent",
             font=ctk.CTkFont(size=12), command=self._reload_all_folders,
         )
         self.nav_reload_btn.pack(fill="x", padx=12, pady=(10, 4))
 
         self.status_badge = ctk.CTkLabel(
             self.left_nav, text="● Готов к работе", font=ctk.CTkFont(size=12, weight="bold"),
-            wraplength=155, justify="left",
+            wraplength=165, justify="left",
         )
-        self.status_badge.pack(side="bottom", anchor="w", padx=14, pady=14)
+        self.status_badge.pack(side="bottom", anchor="w", padx=14, pady=12)
 
         # === ЦЕНТРАЛЬНАЯ КОЛОНКА 1: «СПЕЦИФИКАЦИЯ» ===
         self.center_container = ctk.CTkFrame(self, fg_color="transparent")
@@ -2018,7 +2063,7 @@ class SpecBuilderApp(ctk.CTk):
         self.labels_scroll = ctk.CTkScrollableFrame(self.labels_container, corner_radius=0)
         self.labels_scroll.grid(row=0, column=0, sticky="nsew")
 
-        # Карточка 1 Этикеток: фирма, реестр и папка форм
+        # Карточка 1 Этикеток
         self.lcard1 = ctk.CTkFrame(self.labels_scroll, corner_radius=12, border_width=1)
         self.lcard1.pack(fill="x", pady=(0, 10))
         self.lc1_title = ctk.CTkLabel(self.lcard1, text="1. ФИРМА, РЕЕСТР «ВЫДАННЫЕ ЭТИКЕТКИ» И ШАБЛОНЫ", font=ctk.CTkFont(size=12, weight="bold"))
@@ -2068,7 +2113,7 @@ class SpecBuilderApp(ctk.CTk):
         )
         self.lbl_open_form_btn.grid(row=3, column=1)
 
-        # Карточка 2 Этикеток: номер счёта 1С + кнопка 1С
+        # Карточка 2 Этикеток
         self.lcard2 = ctk.CTkFrame(self.labels_scroll, corner_radius=12, border_width=1)
         self.lcard2.pack(fill="x", pady=(0, 10))
         self.lc2_title = ctk.CTkLabel(self.lcard2, text="2. СЧЁТ В 1С ДЛЯ ФОРМИРОВАНИЯ ЭТИКЕТОК", font=ctk.CTkFont(size=12, weight="bold"))
@@ -2091,7 +2136,7 @@ class SpecBuilderApp(ctk.CTk):
         )
         self.lbl_open_form_toggle.pack(fill="x", padx=14, pady=(0, 12))
 
-        # Карточка 3 Этикеток: журнал выполнения
+        # Карточка 3 Этикеток
         self.lcard3 = ctk.CTkFrame(self.labels_scroll, corner_radius=12, border_width=1)
         self.lcard3.pack(fill="both", expand=True, pady=(0, 4))
 
@@ -2124,7 +2169,7 @@ class SpecBuilderApp(ctk.CTk):
         )
         self.lbl_clip_btn.grid(row=0, column=1, sticky="ew")
 
-        # === ЦЕНТРАЛЬНАЯ КОЛОНКА 3: «ИСТОРИЯ ПО ДНЯМ» ===
+        # === ЦЕНТРАЛЬНАЯ КОЛОНКА 3: «ИСТОРИЯ ПО ДНЯМ» (СПЕЦИФИКАЦИИ / ЭТИКЕТКИ + ОЧИСТКА) ===
         self.history_container = ctk.CTkFrame(self, fg_color="transparent")
         self.history_container.grid_columnconfigure(0, weight=1)
         self.history_container.grid_rowconfigure(1, weight=1)
@@ -2132,21 +2177,45 @@ class SpecBuilderApp(ctk.CTk):
         self.hist_top_card = ctk.CTkFrame(self.history_container, corner_radius=12, border_width=1)
         self.hist_top_card.grid(row=0, column=0, sticky="ew", pady=(0, 10))
 
+        hist_row1 = ctk.CTkFrame(self.hist_top_card, fg_color="transparent")
+        hist_row1.pack(fill="x", padx=14, pady=(10, 6))
+
         self.hist_title_lbl = ctk.CTkLabel(
-            self.hist_top_card, text="ИСТОРИЯ СБОРКИ ПО ДНЯМ", font=ctk.CTkFont(size=13, weight="bold"),
+            hist_row1, text="ИСТОРИЯ СБОРКИ ПО ДНЯМ", font=ctk.CTkFont(size=13, weight="bold"),
         )
-        self.hist_title_lbl.pack(side="left", padx=14, pady=12)
+        self.hist_title_lbl.pack(side="left")
+
+        self.hist_clear_btn = ctk.CTkButton(
+            hist_row1, text="🗑️ Очистить", width=105, height=30, corner_radius=8,
+            fg_color="#7f1d1d", hover_color="#991b1b", text_color="#fef2f2",
+            font=ctk.CTkFont(size=12, weight="bold"), command=self._clear_history,
+        )
+        self.hist_clear_btn.pack(side="right", padx=(8, 0))
 
         self.hist_day_var = ctk.StringVar(value="Все дни")
         self.hist_day_menu = ctk.CTkOptionMenu(
-            self.hist_top_card, values=["Все дни"], variable=self.hist_day_var,
-            command=lambda _: self._render_history(), width=170, height=32, corner_radius=8,
+            hist_row1, values=["Все дни"], variable=self.hist_day_var,
+            command=lambda _: self._render_history(), width=145, height=30, corner_radius=8,
             font=ctk.CTkFont(size=12, weight="bold"),
         )
-        self.hist_day_menu.pack(side="right", padx=14, pady=10)
+        self.hist_day_menu.pack(side="right")
 
-        self.hist_count_lbl = ctk.CTkLabel(self.hist_top_card, text="", font=ctk.CTkFont(size=12))
-        self.hist_count_lbl.pack(side="right", padx=(0, 8), pady=12)
+        self.hist_count_lbl = ctk.CTkLabel(hist_row1, text="", font=ctk.CTkFont(size=12))
+        self.hist_count_lbl.pack(side="right", padx=(0, 10))
+
+        hist_row2 = ctk.CTkFrame(self.hist_top_card, fg_color="transparent")
+        hist_row2.pack(fill="x", padx=14, pady=(0, 10))
+
+        self.hist_kind_var = ctk.StringVar(value="📄 Спецификации")
+        self.hist_kind_seg = ctk.CTkSegmentedButton(
+            hist_row2,
+            values=["📄 Спецификации", "🏷️ Этикетки", "Все"],
+            variable=self.hist_kind_var,
+            command=self._on_history_kind_change,
+            height=34,
+            font=ctk.CTkFont(size=12, weight="bold"),
+        )
+        self.hist_kind_seg.pack(fill="x")
 
         self.hist_scroll = ctk.CTkScrollableFrame(self.history_container, corner_radius=12, border_width=1)
         self.hist_scroll.grid(row=1, column=0, sticky="nsew")
@@ -2183,11 +2252,23 @@ class SpecBuilderApp(ctk.CTk):
             "labels": self.nav_labels_btn,
             "history": self.nav_history_btn,
         }
+        neon = t.get("neon_border", t["accent"])
         for key, btn in nav_map.items():
             if key == tab_name:
-                btn.configure(fg_color=t["sel_bg"], text_color=t["sel_text"], font=ctk.CTkFont(size=13, weight="bold"))
+                btn.configure(
+                    fg_color=t["sel_bg"],
+                    border_width=2,
+                    border_color=neon,
+                    text_color=neon,
+                    font=ctk.CTkFont(size=13, weight="bold"),
+                )
             else:
-                btn.configure(fg_color="transparent", text_color=t["text_main"], font=ctk.CTkFont(size=13))
+                btn.configure(
+                    fg_color="transparent",
+                    border_width=0,
+                    text_color=t["text_main"],
+                    font=ctk.CTkFont(size=13),
+                )
 
         if tab_name == "spec":
             self.center_container.grid(row=1, column=1, sticky="nsew", padx=12, pady=10)
@@ -2222,6 +2303,10 @@ class SpecBuilderApp(ctk.CTk):
                 return
         self.lbl_last_party_lbl.configure(text="Последняя партия: —")
 
+    def _open_label_issued_root(self):
+        if os.path.isdir(CFG["label_issued_root"]):
+            os.startfile(CFG["label_issued_root"])
+
     def _open_selected_label_issued(self):
         if self.selected_label_issued and self.selected_label_issued != "(не выбрана)":
             fp = os.path.join(CFG["label_issued_root"], self.selected_label_issued)
@@ -2240,10 +2325,31 @@ class SpecBuilderApp(ctk.CTk):
         if os.path.isdir(CFG["label_forms_root"]):
             os.startfile(CFG["label_forms_root"])
 
-    def _refresh_history_days(self):
+    def _history_entry_matches_kind(self, entry: dict) -> bool:
+        sel_kind = self.hist_kind_var.get()
+        is_lbl = entry.get("kind") == "label"
+        if sel_kind == "📄 Спецификации":
+            return not is_lbl
+        if sel_kind == "🏷️ Этикетки":
+            return is_lbl
+        return True
+
+    def _get_filtered_history(self, ignore_day: bool = False) -> list:
         hist = load_history()
+        by_kind = [h for h in hist if self._history_entry_matches_kind(h)]
+        if ignore_day:
+            return by_kind
+        sel_day = self.hist_day_var.get()
+        return by_kind if sel_day == "Все дни" else [h for h in by_kind if h.get("date") == sel_day]
+
+    def _on_history_kind_change(self, _=None):
+        self._refresh_history_days()
+        self._render_history()
+
+    def _refresh_history_days(self):
+        items = self._get_filtered_history(ignore_day=True)
         days = []
-        for item in hist:
+        for item in items:
             d = item.get("date", "")
             if d and d not in days:
                 days.append(d)
@@ -2252,14 +2358,44 @@ class SpecBuilderApp(ctk.CTk):
         if self.hist_day_var.get() not in options:
             self.hist_day_var.set("Все дни")
 
+    def _clear_history(self):
+        to_delete = self._get_filtered_history(ignore_day=False)
+        if not to_delete:
+            messagebox.showinfo("История", "Нет записей для очистки по выбранному фильтру.")
+            return
+
+        kind_txt = self.hist_kind_var.get()
+        day_txt = self.hist_day_var.get()
+        ok = messagebox.askyesno(
+            "Очистка истории",
+            f"Удалить записи из истории?\n\n"
+            f"Раздел: {kind_txt}\n"
+            f"Период: {day_txt}\n"
+            f"Записей к удалению: {len(to_delete)}\n\n"
+            f"Сами файлы Excel и Word на диске останутся нетронутыми.",
+        )
+        if not ok:
+            return
+
+        all_hist = load_history()
+        sel_day = self.hist_day_var.get()
+        remaining = []
+        for entry in all_hist:
+            match_kind = self._history_entry_matches_kind(entry)
+            match_day = (sel_day == "Все дни") or (entry.get("date") == sel_day)
+            if not (match_kind and match_day):
+                remaining.append(entry)
+
+        save_history(remaining)
+        self._refresh_history_days()
+        self._render_history()
+
     def _render_history(self):
         for w in self.hist_scroll.winfo_children():
             w.destroy()
 
         t = self.t
-        hist = load_history()
-        sel_day = self.hist_day_var.get()
-        filtered = hist if sel_day == "Все дни" else [h for h in hist if h.get("date") == sel_day]
+        filtered = self._get_filtered_history(ignore_day=False)
         self.hist_count_lbl.configure(text=f"Записей: {len(filtered)}")
 
         if not filtered:
@@ -2435,13 +2571,14 @@ class SpecBuilderApp(ctk.CTk):
         self.user_dot.configure(text_color=t["accent"])
         self.user_lbl.configure(text_color=t["text_main"])
         self.left_nav.configure(fg_color=t["bg_sidebar"], border_color=t["border"])
-        self.nav_title.configure(text_color=t["text_muted"])
+        self.nav_title.configure(text_color=t.get("neon_border", t["accent"]))
+        self.nav_folders_title.configure(text_color=t["text_muted"])
         for btn in (self.nav_active_btn, self.nav_labels_btn, self.nav_history_btn):
             btn.configure(hover_color=t["hover"])
         self._switch_tab(self.active_tab)
 
-        self.nav_spec_btn.configure(hover_color=t["hover"], text_color=t["text_main"])
-        self.nav_calc_btn.configure(hover_color=t["hover"], text_color=t["text_main"])
+        for fbtn in (self.nav_spec_btn, self.nav_calc_btn, self.nav_label_issued_btn, self.nav_label_forms_btn):
+            fbtn.configure(hover_color=t["hover"], text_color=t["text_main"])
         self.nav_reload_btn.configure(hover_color=t["hover"], text_color=t["text_muted"])
         self.status_badge.configure(text_color=t["accent"])
 
@@ -2456,6 +2593,14 @@ class SpecBuilderApp(ctk.CTk):
             fg_color=t["badge_bg"], button_color=t["accent"], button_hover_color=t["accent_hover"],
             text_color=t["text_main"], dropdown_fg_color=t["bg_card"],
             dropdown_hover_color=t["hover"], dropdown_text_color=t["text_main"],
+        )
+        self.hist_kind_seg.configure(
+            fg_color=t["bg_input"],
+            selected_color=t["accent"],
+            selected_hover_color=t["accent_hover"],
+            unselected_color=t["badge_bg"],
+            unselected_hover_color=t["hover"],
+            text_color=t["text_main"],
         )
         self.hist_scroll.configure(fg_color=t["bg_card"], border_color=t["border"])
 
@@ -2608,7 +2753,6 @@ class SpecBuilderApp(ctk.CTk):
                 font=ctk.CTkFont(size=12, weight="bold" if is_sel else "normal"),
             )
 
-        # Обновляем данные вкладки «Спецификация»
         spec_folder = os.path.join(CFG["specs_root"], client_name)
         try:
             last_num, last_file = find_latest_spec(spec_folder)
@@ -2624,7 +2768,6 @@ class SpecBuilderApp(ctk.CTk):
         self._update_calc_bar_style()
         self._set_calc_picker_visible(guessed == "(не выбрана)")
 
-        # Обновляем данные вкладки «Этикетки»
         g_issued = guess_best_entry(client_name, self.all_label_issued, self.label_issued_mapping)
         g_form = guess_best_entry(client_name, self.all_label_forms, self.label_forms_mapping)
         self.selected_label_issued = g_issued
