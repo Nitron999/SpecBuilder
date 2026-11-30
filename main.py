@@ -1915,7 +1915,7 @@ def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_f
 
 
 # =============================================================================
-# ПРИЛОЖЕНИЕ (ОБНОВЛЁННЫЙ СТИЛЬНЫЙ ИНТЕРФЕЙС ЛЕВОЙ И ПРАВОЙ ПАНЕЛЕЙ)
+# ПРИЛОЖЕНИЕ (ДИНАМИЧЕСКИЙ СПРАВОЧНИК ФИРМ ДЛЯ СПЕЦИФИКАЦИЙ И ЭТИКЕТОК)
 # =============================================================================
 class SpecBuilderApp(ctk.CTk):
     def __init__(self):
@@ -1942,6 +1942,7 @@ class SpecBuilderApp(ctk.CTk):
         self.all_clients, self.all_calc_folders = [], []
         self.all_label_issued, self.all_label_forms = [], []
         self.selected_client = None
+        self.selected_label_client = None
         self.selected_calc_folder = "(не выбрана)"
         self.selected_label_issued = "(не выбрана)"
         self.selected_label_form = "(не выбрана)"
@@ -2062,12 +2063,11 @@ class SpecBuilderApp(ctk.CTk):
         )
         self.user_lbl.pack(side="left", padx=(0, 14), pady=6)
 
-        # === ЛЕВОЕ МЕНЮ (КАРТОЧКИ РАЗДЕЛОВ + БЫСТРЫЕ ПАПКИ + КАПСУЛА СТАТУСА) ===
+        # === ЛЕВОЕ МЕНЮ ===
         self.left_nav = ctk.CTkFrame(self, width=216, corner_radius=0, border_width=1)
         self.left_nav.grid(row=1, column=0, sticky="ns")
         self.left_nav.grid_propagate(False)
 
-        # Карточка «РАЗДЕЛЫ»
         self.nav_sections_card = ctk.CTkFrame(self.left_nav, corner_radius=12, border_width=1)
         self.nav_sections_card.pack(fill="x", padx=10, pady=(12, 8))
 
@@ -2098,7 +2098,6 @@ class SpecBuilderApp(ctk.CTk):
         )
         self.nav_history_btn.pack(fill="x", padx=8, pady=(3, 8))
 
-        # Карточка «БЫСТРЫЕ ПАПКИ»
         self.nav_folders_card = ctk.CTkFrame(self.left_nav, corner_radius=12, border_width=1)
         self.nav_folders_card.pack(fill="x", padx=10, pady=(0, 8))
 
@@ -2129,14 +2128,12 @@ class SpecBuilderApp(ctk.CTk):
         )
         self.nav_label_forms_btn.pack(fill="x", padx=8, pady=(2, 8))
 
-        # Кнопка «Обновить списки»
         self.nav_reload_btn = ctk.CTkButton(
             self.left_nav, text="🔄  Обновить списки", height=34, corner_radius=10, border_width=1,
             font=ctk.CTkFont(size=12, weight="bold"), command=self._reload_all_folders,
         )
         self.nav_reload_btn.pack(fill="x", padx=10, pady=(2, 6))
 
-        # Капсула статуса внизу
         self.status_card = ctk.CTkFrame(self.left_nav, corner_radius=10, border_width=1)
         self.status_card.pack(side="bottom", fill="x", padx=10, pady=10)
         self.status_badge = ctk.CTkLabel(
@@ -2533,7 +2530,7 @@ class SpecBuilderApp(ctk.CTk):
         self.hist_scroll = ctk.CTkScrollableFrame(self.history_container, corner_radius=12, border_width=1)
         self.hist_scroll.grid(row=1, column=0, sticky="nsew")
 
-        # === ПРАВАЯ ПАНЕЛЬ (ОБНОВЛЁННЫЙ СПРАВОЧНИК ФИРМ С БЕЙДЖЕМ И КНОПКОЙ СБРОСА) ===
+        # === ПРАВАЯ ПАНЕЛЬ (ДИНАМИЧЕСКИЙ СПРАВОЧНИК ФИРМ) ===
         self.right_panel = ctk.CTkFrame(self, width=306, corner_radius=0, border_width=1)
         self.right_panel.grid(row=1, column=2, sticky="ns")
         self.right_panel.grid_propagate(False)
@@ -2623,18 +2620,22 @@ class SpecBuilderApp(ctk.CTk):
             self._refresh_history_days()
             self._render_history()
 
+        self._render_client_list(self.search_var.get())
+
     def _on_label_issued_change(self, choice: str):
         self.selected_label_issued = choice
-        if self.selected_client and choice != "(не выбрана)":
-            self.label_issued_mapping[self.selected_client] = choice
+        owner = self.selected_label_client or self.selected_client
+        if owner and choice != "(не выбрана)":
+            self.label_issued_mapping[owner] = choice
             self.user_settings["label_issued_mapping"] = self.label_issued_mapping
             save_user_settings(self.user_settings)
         self._update_label_party_preview()
 
     def _on_label_form_change(self, choice: str):
         self.selected_label_form = choice
-        if self.selected_client and choice != "(не выбрана)":
-            self.label_forms_mapping[self.selected_client] = choice
+        owner = self.selected_label_client or self.selected_client
+        if owner and choice != "(не выбрана)":
+            self.label_forms_mapping[owner] = choice
             self.user_settings["label_forms_mapping"] = self.label_forms_mapping
             save_user_settings(self.user_settings)
 
@@ -3101,10 +3102,18 @@ class SpecBuilderApp(ctk.CTk):
         t = self.t
         neon = t.get("neon_border", t["accent"])
         q = query.strip().lower()
-        filtered = [c for c in self.all_clients if q in c.lower()]
+
+        is_labels_mode = (self.active_tab == "labels")
+        source_list = self.all_label_forms if is_labels_mode else self.all_clients
+        current_sel = self.selected_label_client if is_labels_mode else self.selected_client
+        self.firms_header_lbl.configure(
+            text=("🏷️  Фирмы (Этикетки)" if is_labels_mode else "🏢  Справочник фирм")
+        )
+
+        filtered = [c for c in source_list if q in c.lower()]
         self.firms_count_badge.configure(text=str(len(filtered)))
         for name in filtered:
-            is_sel = name == self.selected_client
+            is_sel = (name == current_sel)
             btn = ctk.CTkButton(
                 self.clients_scroll,
                 text=(f"●  {name}" if is_sel else name),
@@ -3117,7 +3126,7 @@ class SpecBuilderApp(ctk.CTk):
                 border_color=neon if is_sel else t["border"],
                 text_color=neon if is_sel else t["text_main"],
                 font=ctk.CTkFont(size=12, weight="bold" if is_sel else "normal"),
-                command=lambda n=name: self._select_client(n),
+                command=(lambda n=name: self._select_label_client(n)) if is_labels_mode else (lambda n=name: self._select_client(n)),
             )
             btn.pack(fill="x", pady=3, padx=4)
             self.client_buttons[name] = btn
@@ -3173,12 +3182,37 @@ class SpecBuilderApp(ctk.CTk):
             save_user_settings(self.user_settings)
         self._set_calc_picker_visible(False)
 
+    def _select_label_client(self, form_folder_name: str):
+        """Выбор фирмы во вкладке «Этикетки» напрямую из папки «Форма этикеток»."""
+        self.selected_label_client = form_folder_name
+        self.lbl_firm_title.configure(text=form_folder_name)
+
+        t = self.t
+        neon = t.get("neon_border", t["accent"])
+        for name, btn in self.client_buttons.items():
+            is_sel = name == form_folder_name
+            btn.configure(
+                text=(f"●  {name}" if is_sel else name),
+                fg_color=t["sel_bg"] if is_sel else t["bg_input"],
+                border_width=2 if is_sel else 1,
+                border_color=neon if is_sel else t["border"],
+                text_color=neon if is_sel else t["text_main"],
+                font=ctk.CTkFont(size=12, weight="bold" if is_sel else "normal"),
+            )
+
+        self.selected_label_form = form_folder_name
+        self.lbl_form_var.set(form_folder_name)
+
+        g_issued = guess_best_entry(form_folder_name, self.all_label_issued, self.label_issued_mapping)
+        self.selected_label_issued = g_issued
+        self.lbl_issued_var.set(g_issued)
+        self._update_label_party_preview()
+
     def _select_client(self, client_name: str):
         if self.active_tab == "history":
             self._switch_tab("spec")
         self.selected_client = client_name
         self.selected_firm_lbl.configure(text=client_name)
-        self.lbl_firm_title.configure(text=client_name)
 
         t = self.t
         neon = t.get("neon_border", t["accent"])
@@ -3207,14 +3241,6 @@ class SpecBuilderApp(ctk.CTk):
         self.calc_search_var.set("")
         self._update_calc_bar_style()
         self._set_calc_picker_visible(guessed == "(не выбрана)")
-
-        g_issued = guess_best_entry(client_name, self.all_label_issued, self.label_issued_mapping)
-        g_form = guess_best_entry(client_name, self.all_label_forms, self.label_forms_mapping)
-        self.selected_label_issued = g_issued
-        self.selected_label_form = g_form
-        self.lbl_issued_var.set(g_issued)
-        self.lbl_form_var.set(g_form)
-        self._update_label_party_preview()
 
     def _open_selected_spec_folder(self):
         folder = os.path.join(CFG["specs_root"], self.selected_client) if self.selected_client else CFG["specs_root"]
@@ -3281,7 +3307,8 @@ class SpecBuilderApp(ctk.CTk):
         threading.Thread(target=worker, daemon=True).start()
 
     def _on_start_labels_build(self, from_clipboard_only: bool = False):
-        if not self.selected_client:
+        client_for_labels = self.selected_label_client or self.selected_client
+        if not client_for_labels:
             messagebox.showwarning("Внимание", "Сначала выберите фирму в списке справа.")
             return
         inv_num = clean_invoice_number(self.lbl_inv_var.get())
@@ -3301,7 +3328,7 @@ class SpecBuilderApp(ctk.CTk):
         def worker():
             try:
                 res = build_labels(
-                    CFG, self.selected_client, issued_file, form_folder, inv_num,
+                    CFG, client_for_labels, issued_file, form_folder, inv_num,
                     use_open, from_clipboard_only,
                     lambda m: self._set_status(m, self.t["title_accent1"], "labels"),
                 )
