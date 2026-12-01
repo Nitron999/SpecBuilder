@@ -177,7 +177,7 @@ def save_history(hist: list):
         pass
 
 
-def append_history_entry(client: str, spec_num, invoice_num: str, filepath: str, kind: str = "spec"):
+def append_history_entry(client: str, spec_num, invoice_num: str, filepath: str, kind: str = "spec", files: list = None):
     now = datetime.now()
     entry = {
         "kind": kind,
@@ -187,6 +187,7 @@ def append_history_entry(client: str, spec_num, invoice_num: str, filepath: str,
         "spec_num": spec_num,
         "invoice_num": str(invoice_num),
         "file": filepath,
+        "files": list(files or []),
     }
     hist = load_history()
     hist.insert(0, entry)
@@ -194,7 +195,7 @@ def append_history_entry(client: str, spec_num, invoice_num: str, filepath: str,
 
 
 # =============================================================================
-# КЛАВИАТУРА И БУФЕР ОБМЕНА
+# КЛАВИАТУРА, COM-RETRY И БУФЕР ОБМЕНА
 # =============================================================================
 class KEYBDINPUT(ctypes.Structure):
     _fields_ = [
@@ -210,6 +211,19 @@ class _INPUT_UNION(ctypes.Union):
 
 class INPUT(ctypes.Structure):
     _fields_ = [("type", ctypes.c_ulong), ("union", _INPUT_UNION)]
+
+
+def com_retry(func, retries: int = 4, delay: float = 0.25):
+    """Защита от временных COM-сбоев Excel (-2146777998 / занятый буфер обмена)."""
+    last_err = None
+    for attempt in range(retries):
+        try:
+            return func()
+        except Exception as e:
+            last_err = e
+            if attempt < retries - 1:
+                time.sleep(delay * (attempt + 1))
+    raise last_err
 
 
 def type_unicode_text(text: str):
@@ -543,7 +557,6 @@ def get_installed_printers():
 
 
 def print_label_files(filepaths: list, printer_name: str, copies: int, mode: str, progress_cb=None):
-    """Печатает список Word (.doc/.docx) или Excel (.xls/.xlsx) этикеток через изолированный COM-экземпляр."""
     valid_files = [fp for fp in filepaths if fp and os.path.isfile(fp)]
     if not valid_files:
         raise RuntimeError("Файлы для печати не найдены на диске.")
@@ -837,20 +850,26 @@ def grab_doc_extras_from_open_invoice(win_1c, log_cb) -> dict:
         mouse.click(coords=(tbl_x, tbl_y))
         time.sleep(0.25)
 
-        for step in range(4):
+        stale_steps = 0
+        for step in range(25):
             by_idx, by_ps = read_visible_areas_from_uia(win_1c, table_top_y)
             before_cnt = max(len(result["areas_by_idx"]), len(result["areas_by_ps"]))
             result["areas_by_idx"].update(by_idx)
             result["areas_by_ps"].update(by_ps)
             after_cnt = max(len(result["areas_by_idx"]), len(result["areas_by_ps"]))
 
-            if step > 0 and after_cnt == before_cnt:
+            if step == 0 and after_cnt == 0:
                 break
-            if after_cnt == 0:
-                break
+            if step > 0:
+                if after_cnt == before_cnt:
+                    stale_steps += 1
+                    if stale_steps >= 2:
+                        break
+                else:
+                    stale_steps = 0
 
             press_vk(win32con.VK_NEXT)
-            time.sleep(0.4)
+            time.sleep(0.5)
 
         cnt = max(len(result["areas_by_idx"]), len(result["areas_by_ps"]))
         if cnt:
@@ -1415,7 +1434,7 @@ def build_specification(cfg: dict, client_name: str, calc_folder_name: str, invo
     try:
         excel = win32com.client.Dispatch("Excel.Application")
         excel.Visible = True
-        wb = excel.Workbooks.Open(new_file)
+        wb = com_retry(lambda: excel.Workbooks.Open(new_file))
         ws = wb.Sheets(1)
 
         for r in range(1, 4):
@@ -1456,18 +1475,28 @@ def build_specification(cfg: dict, client_name: str, calc_folder_name: str, invo
 
         existing_rows, needed_rows = total_row - start_row, len(items)
         if needed_rows > existing_rows:
-            for _ in range(needed_rows - existing_rows):
-                ws.Rows(start_row + 1).Insert()
-                ws.Rows(start_row).Copy(ws.Rows(start_row + 1))
+            add_cnt = needed_rows - existing_rows
+            com_retry(lambda: ws.Rows(f"{start_row + 1}:{start_row + add_cnt}").Insert())
         elif needed_rows < existing_rows:
-            for _ in range(existing_rows - needed_rows):
-                ws.Rows(start_row + needed_rows).Delete()
+            del_cnt = existing_rows - needed_rows
+            com_retry(lambda: ws.Rows(f"{start_row + needed_rows}:{start_row + needed_rows + del_cnt - 1}").Delete())
+
+        last_data_row = start_row + needed_rows - 1
+        if needed_rows > 1:
+            def _paste_row_formats():
+                ws.Rows(start_row).Copy()
+                ws.Rows(f"{start_row + 1}:{last_data_row}").PasteSpecial(Paste=-4122)
+            try:
+                com_retry(_paste_row_formats)
+            except Exception:
+                pass
+            try:
+                excel.CutCopyMode = False
+            except Exception:
+                pass
 
         for idx, item in enumerate(items, start=1):
             r = start_row + idx - 1
-            if r > start_row:
-                ws.Rows(start_row).Copy()
-                ws.Rows(r).PasteSpecial(Paste=-4122)
             ws.Cells(r, 1).Value = idx
             ws.Cells(r, 2).Value = item["name"]
             ws.Cells(r, 3).Value = item["ps_num"]
@@ -1484,14 +1513,11 @@ def build_specification(cfg: dict, client_name: str, calc_folder_name: str, invo
             for offset, val in enumerate(tech):
                 ws.Cells(r, 10 + offset).Value = val
 
+        tbl_range = ws.Range(ws.Cells(start_row, 1), ws.Cells(last_data_row, 15))
         try:
-            excel.CutCopyMode = False
+            tbl_range.WrapText = True
         except Exception:
             pass
-
-        last_data_row = start_row + needed_rows - 1
-        tbl_range = ws.Range(ws.Cells(start_row, 1), ws.Cells(last_data_row, 15))
-        tbl_range.WrapText = True
         for border_id in (7, 8, 9, 10, 11, 12):
             try:
                 b = tbl_range.Borders(border_id)
@@ -1501,8 +1527,8 @@ def build_specification(cfg: dict, client_name: str, calc_folder_name: str, invo
                 pass
 
         for r in range(start_row, last_data_row + 1):
-            ws.Rows(r).AutoFit()
             try:
+                ws.Rows(r).AutoFit()
                 ws.Rows(r).RowHeight = max(float(ws.Rows(r).RowHeight) + 6, 20)
             except Exception:
                 pass
@@ -1540,7 +1566,7 @@ def build_specification(cfg: dict, client_name: str, calc_folder_name: str, invo
                 elif re.search(r"20\d{2}\s*г\.?", v) and "договор" not in v.lower():
                     ws.Cells(r, c).Value = re.sub(r"20\d{2}(\s*г\.?)", rf"{inv_year}\1", v)
 
-        wb.Save()
+        com_retry(lambda: wb.Save())
         try:
             wb.Activate()
             ws.Activate()
@@ -1580,43 +1606,108 @@ def detect_registry_columns(ws) -> dict:
     return cols
 
 
+def resolve_actual_party_col_com(ws, cols: dict, last_non_empty: int) -> int:
+    """Проверяет, в какой колонке реально лежат номера партий в последних строках (на случай сдвига шапки как в ГЗАС.xls)."""
+    party_col = cols["party"]
+    qty_col = cols["qty"]
+
+    def scan_col(c_idx: int):
+        cnt, max_v, last_v = 0, 0, 0
+        for r in range(last_non_empty, max(1, last_non_empty - 18), -1):
+            v = ws.Cells(r, c_idx).Value
+            num = 0
+            if isinstance(v, (int, float)) and v > 0 and float(v).is_integer():
+                num = int(v)
+            elif isinstance(v, str) and v.strip().isdigit():
+                num = int(v.strip())
+            if num > 0:
+                cnt += 1
+                if last_v == 0:
+                    last_v = num
+                max_v = max(max_v, num)
+        return cnt, max_v, last_v
+
+    cur_cnt, cur_max, _ = scan_col(party_col)
+    best_col = party_col
+    best_max = cur_max if cur_cnt >= 2 else 0
+
+    for c in range(max(qty_col + 1, party_col), party_col + 4):
+        if c == party_col:
+            continue
+        cnt, max_v, _ = scan_col(c)
+        if cnt >= 2 and (cur_cnt < 2 or max_v > best_max):
+            best_col = c
+            best_max = max_v
+    return best_col
+
+
 def peek_last_party_number(issued_excel_path: str) -> int:
     if not issued_excel_path or not os.path.isfile(issued_excel_path):
         return 0
+
+    def extract_from_rows(rows: list) -> int:
+        if not rows:
+            return 0
+        party_col = 8  # 0-based default (Col I)
+        qty_col = 7
+        for r_idx in range(min(10, len(rows))):
+            row = rows[r_idx]
+            for c_idx in range(min(12, len(row))):
+                v = str(row[c_idx] or "").lower()
+                if "кол-во" in v or "кол." in v or "колич" in v:
+                    qty_col = c_idx
+                elif "пар" in v or "п/п" in v:
+                    party_col = c_idx
+
+        last_non_empty = len(rows) - 1
+        while last_non_empty > 0:
+            if any(x is not None and str(x).strip() != "" for x in rows[last_non_empty][:12]):
+                break
+            last_non_empty -= 1
+
+        def scan_col_0(c_idx: int):
+            cnt, max_v, last_v = 0, 0, 0
+            for r in range(last_non_empty, max(0, last_non_empty - 18), -1):
+                if c_idx < len(rows[r]):
+                    v = rows[r][c_idx]
+                    num = 0
+                    if isinstance(v, (int, float)) and v > 0 and float(v).is_integer():
+                        num = int(v)
+                    elif isinstance(v, str) and v.strip().isdigit():
+                        num = int(v.strip())
+                    if num > 0:
+                        cnt += 1
+                        if last_v == 0:
+                            last_v = num
+                        max_v = max(max_v, num)
+            return cnt, max_v, last_v
+
+        cur_cnt, cur_max, cur_last = scan_col_0(party_col)
+        best_last = cur_last if cur_cnt >= 1 else 0
+        best_max = cur_max if cur_cnt >= 2 else 0
+        for c in range(max(qty_col + 1, party_col), party_col + 4):
+            if c == party_col:
+                continue
+            cnt, max_v, last_v = scan_col_0(c)
+            if cnt >= 2 and (cur_cnt < 2 or max_v > best_max):
+                best_max = max_v
+                best_last = last_v
+        return best_last
+
     try:
+        rows = []
         if issued_excel_path.lower().endswith(".xls"):
             wb = xlrd.open_workbook(issued_excel_path)
             sh = wb.sheet_by_index(0)
-            party_col = 8
-            for r in range(min(10, sh.nrows)):
-                for c in range(min(12, sh.ncols)):
-                    if "пар" in str(sh.cell_value(r, c) or "").lower():
-                        party_col = c
-            for r in range(sh.nrows - 1, -1, -1):
-                if party_col < sh.ncols:
-                    val = sh.cell_value(r, party_col)
-                    if isinstance(val, (int, float)) and val > 0:
-                        return int(val)
-                    if isinstance(val, str) and val.strip().isdigit():
-                        return int(val.strip())
+            for r in range(sh.nrows):
+                rows.append([sh.cell_value(r, c) for c in range(min(13, sh.ncols))])
         else:
             wb = openpyxl.load_workbook(issued_excel_path, data_only=True, read_only=True)
             ws = wb.active
-            party_col = 9
-            last_num = 0
-            for r_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
-                if r_idx <= 10:
-                    for c_idx, val in enumerate(row[:12], start=1):
-                        if "пар" in str(val or "").lower():
-                            party_col = c_idx
-                if len(row) >= party_col:
-                    val = row[party_col - 1]
-                    if isinstance(val, (int, float)) and val > 0:
-                        last_num = int(val)
-                    elif isinstance(val, str) and val.strip().isdigit():
-                        last_num = int(val.strip())
+            for row in ws.iter_rows(values_only=True):
+                rows.append(list(row[:13]))
             wb.close()
-            return last_num
+        return extract_from_rows(rows)
     except Exception:
         pass
     return 0
@@ -1698,17 +1789,22 @@ def update_word_label_paragraph(para, designation: str, file_name: str, ps_num: 
 def write_registry_block(excel, issued_path: str, invoice_num: str, prepared: list, today_str: str, log_cb):
     log_cb(f"Обновляем реестр «{os.path.basename(issued_path)}»...")
     excel.Visible = True
-    wb = excel.Workbooks.Open(issued_path)
+    wb = com_retry(lambda: excel.Workbooks.Open(issued_path))
     ws = wb.Sheets(1)
 
     cols = detect_registry_columns(ws)
     used_last = ws.UsedRange.Row + ws.UsedRange.Rows.Count - 1
     last_non_empty = 1
     for r in range(used_last, 0, -1):
-        row_vals = [ws.Cells(r, c).Value for c in (cols["inv"], cols["file"], cols["ps"], cols["qty"], cols["party"])]
+        row_vals = [ws.Cells(r, c).Value for c in range(1, 12)]
         if any(v is not None and str(v).strip() != "" for v in row_vals):
             last_non_empty = r
             break
+
+    # Автоматическая подстройка колонки «№ партии» по фактическим данным (защита от смещённой шапки)
+    actual_party_col = resolve_actual_party_col_com(ws, cols, last_non_empty)
+    cols["party"] = actual_party_col
+    cols["date"] = actual_party_col + 1
 
     last_party = 0
     for r in range(last_non_empty, max(1, last_non_empty - 80), -1):
@@ -1738,8 +1834,10 @@ def write_registry_block(excel, issued_path: str, invoice_num: str, prepared: li
     end_r = start_r + len(prepared) - 1
     blk = ws.Range(ws.Cells(start_r, cols["inv"]), ws.Cells(end_r, cols["party"]))
     try:
-        ws.Range(ws.Cells(last_non_empty, cols["inv"]), ws.Cells(last_non_empty, cols["party"])).Copy()
-        blk.PasteSpecial(Paste=-4122)
+        def _paste_reg_fmt():
+            ws.Range(ws.Cells(last_non_empty, cols["inv"]), ws.Cells(last_non_empty, cols["party"])).Copy()
+            blk.PasteSpecial(Paste=-4122)
+        com_retry(_paste_reg_fmt)
         excel.CutCopyMode = False
     except Exception:
         pass
@@ -1772,7 +1870,7 @@ def write_registry_block(excel, issued_path: str, invoice_num: str, prepared: li
         except Exception:
             pass
 
-    wb.Save()
+    com_retry(lambda: wb.Save())
     try:
         wb.Activate()
         ws.Activate()
@@ -1897,7 +1995,7 @@ def build_labels(cfg: dict, client_name: str, issued_file_name: str, form_folder
 
     hist_target = issued_path if issued_path else (created_docs[0] if created_docs else form_folder)
     party_label = f"{first_party}–{last_party_assigned}" if len(prepared) > 1 else str(first_party)
-    append_history_entry(client_name, party_label, invoice_num, hist_target, kind="label")
+    append_history_entry(client_name, party_label, invoice_num, hist_target, kind="label", files=created_docs)
     return {"issued_path": issued_path, "created_docs": created_docs, "form_folder": form_folder, "count": len(prepared)}
 
 
@@ -1979,7 +2077,7 @@ def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_f
                     out_path = os.path.join(form_folder, f"{base_ps} -{p['party_num']}{ext}")
                     shutil.copy2(tpl_path, out_path)
 
-                    wb = excel.Workbooks.Open(out_path)
+                    wb = com_retry(lambda: excel.Workbooks.Open(out_path))
                     try:
                         ws = wb.Sheets(1)
                         ws.Range("P3").Value = str(invoice_num)
@@ -1994,7 +2092,7 @@ def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_f
                         ws.Range("P12").Value = mfg_date
                         ws.Range("P13").Value = ""
                         ws.Range("P14").Value = round(random.uniform(35.0, 65.0), 1)
-                        wb.Save()
+                        com_retry(lambda: wb.Save())
                     finally:
                         if not keep_open:
                             wb.Close(False)
@@ -2013,7 +2111,7 @@ def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_f
 
     hist_target = issued_path if issued_path else (created_files[0] if created_files else form_folder)
     party_label = f"{first_party}–{last_party_assigned}" if len(prepared) > 1 else str(first_party)
-    append_history_entry(client_name or "МАРС", party_label, invoice_num, hist_target, kind="label_mars")
+    append_history_entry(client_name or "МАРС", party_label, invoice_num, hist_target, kind="label_mars", files=created_files)
     return {"issued_path": issued_path, "created_files": created_files, "form_folder": form_folder, "count": len(prepared)}
 
 
@@ -2043,7 +2141,6 @@ class LabelPrintDialog(ctk.CTkToplevel):
 
         printers, default_printer = get_installed_printers()
 
-        # Верхняя карточка: принтер + копии
         top_card = ctk.CTkFrame(self, fg_color=self.t["bg_card"], border_color=self.t["border"], border_width=1, corner_radius=12)
         top_card.pack(fill="x", padx=14, pady=(14, 10))
 
@@ -2081,7 +2178,6 @@ class LabelPrintDialog(ctk.CTkToplevel):
         )
         self.copies_menu.grid(row=1, column=1, padx=(10, 0))
 
-        # Кнопка «Распечатать ВСЕ сразу»
         self.print_all_btn = ctk.CTkButton(
             self, text=f"🖨️   РАСПЕЧАТАТЬ ВСЕ СРАЗУ ({len(self.files)} ШТ.)", height=44, corner_radius=10,
             fg_color=self.t["accent"], hover_color=self.t["accent_hover"], text_color=self.t["accent_text"],
@@ -2096,7 +2192,6 @@ class LabelPrintDialog(ctk.CTkToplevel):
         )
         self.status_lbl.pack(anchor="w", padx=16, pady=(0, 6))
 
-        # Список этикеток
         list_scroll = ctk.CTkScrollableFrame(self, fg_color=self.t["bg_card"], border_color=self.t["border"], border_width=1, corner_radius=12)
         list_scroll.pack(fill="both", expand=True, padx=14, pady=(0, 14))
 
@@ -2181,7 +2276,7 @@ class LabelPrintDialog(ctk.CTkToplevel):
 
 
 # =============================================================================
-# ПРИЛОЖЕНИЕ (ДИНАМИЧЕСКИЙ СПРАВОЧНИК + МЕСЯЦ/ГОД + ПЕЧАТЬ ЭТИКЕТОК)
+# ПРИЛОЖЕНИЕ (СПЕЦИФИКАЦИЯ + ЭТИКЕТКИ + МАРС + ПЕЧАТЬ ИЗ ИСТОРИИ)
 # =============================================================================
 class SpecBuilderApp(ctk.CTk):
     def __init__(self):
@@ -2915,7 +3010,7 @@ class SpecBuilderApp(ctk.CTk):
         self.clients_scroll.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
     # =========================================================================
-    # ОКНА ПЕЧАТИ
+    # ОКНА ПЕЧАТИ (С ВКЛАДОК И ИЗ ИСТОРИИ)
     # =========================================================================
     def _open_labels_print_dialog(self):
         files = [fp for fp in self.last_label_docs if fp and os.path.isfile(fp)]
@@ -2936,6 +3031,24 @@ class SpecBuilderApp(ctk.CTk):
             )
             return
         LabelPrintDialog(self, files, mode="excel", title_text="Печать этикеток Марс (Excel)")
+
+    def _open_history_print_dialog(self, entry: dict):
+        k = entry.get("kind", "spec")
+        saved = entry.get("files") or []
+        valid = [fp for fp in saved if fp and os.path.isfile(fp)]
+        if not valid:
+            # Для старых записей истории (до обновления)
+            messagebox.showinfo(
+                "Печать из истории",
+                "Для этой старой записи список отдельных этикеток ещё не сохранялся.\n"
+                "Начиная с новых сборок все этикетки сохраняются в истории и печатаются отсюда в один клик.",
+            )
+            return
+        mode = "excel" if k == "label_mars" else "word"
+        client = entry.get("client", "")
+        inv_n = entry.get("invoice_num", "")
+        title = f"Печать из истории: {client} (сч.{inv_n})"
+        LabelPrintDialog(self, valid, mode=mode, title_text=title)
 
     # =========================================================================
     # НАВИГАЦИЯ И ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК
@@ -3193,20 +3306,34 @@ class SpecBuilderApp(ctk.CTk):
                 ctk.CTkLabel(left, text=top_txt, text_color=t["text_main"], font=ctk.CTkFont(size=12, weight="bold")).pack(anchor="w")
 
                 fpath = entry.get("file", "")
-                ctk.CTkLabel(left, text=os.path.basename(fpath) if fpath else "", text_color=t["text_muted"], font=ctk.CTkFont(size=11)).pack(anchor="w")
+                saved_files = entry.get("files") or []
+                sub_txt = os.path.basename(fpath) if fpath else ""
+                if k in ("label", "label_mars") and saved_files:
+                    sub_txt = f"{sub_txt}  •  этикеток: {len(saved_files)} шт."
+                ctk.CTkLabel(left, text=sub_txt, text_color=t["text_muted"], font=ctk.CTkFont(size=11)).pack(anchor="w")
 
                 btns = ctk.CTkFrame(row_card, fg_color="transparent")
                 btns.pack(side="right", padx=8, pady=6)
 
+                if k in ("label", "label_mars"):
+                    p_txt = f"🖨️ ({len(saved_files)})" if saved_files else "🖨️"
+                    ctk.CTkButton(
+                        btns, text=p_txt, width=68, height=28, corner_radius=6, border_width=1,
+                        fg_color=t["toggle_off_bg"], hover_color=t["toggle_off_hover"],
+                        border_color=t["toggle_off_border"], text_color=t["toggle_off_text"],
+                        font=ctk.CTkFont(size=11, weight="bold"),
+                        command=lambda e=entry: self._open_history_print_dialog(e),
+                    ).pack(side="left", padx=(0, 5))
+
                 ctk.CTkButton(
-                    btns, text="📂 Файл", width=78, height=28, corner_radius=6,
+                    btns, text="📂 Файл", width=72, height=28, corner_radius=6,
                     fg_color=t["accent"], hover_color=t["accent_hover"], text_color=t["accent_text"],
                     font=ctk.CTkFont(size=11, weight="bold"),
                     command=lambda p=fpath: self._open_history_file(p),
                 ).pack(side="left", padx=(0, 5))
 
                 ctk.CTkButton(
-                    btns, text="📁 Папка", width=78, height=28, corner_radius=6, border_width=1,
+                    btns, text="📁 Папка", width=72, height=28, corner_radius=6, border_width=1,
                     fg_color=t["bg_card"], hover_color=t["hover"], border_color=t["border"], text_color=t["text_main"],
                     font=ctk.CTkFont(size=11),
                     command=lambda p=fpath: self._open_history_folder(p),
