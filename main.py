@@ -1606,14 +1606,15 @@ def detect_registry_columns(ws) -> dict:
     return cols
 
 
-def resolve_actual_party_col_com(ws, cols: dict, last_non_empty: int) -> int:
-    """Проверяет, в какой колонке реально лежат номера партий в последних строках (на случай сдвига шапки как в ГЗАС.xls)."""
-    party_col = cols["party"]
-    qty_col = cols["qty"]
+def resolve_actual_registry_cols_com(ws, cols: dict, last_non_empty: int) -> dict:
+    """Подстраивает колонки № счёта, кол-ва и № партии по фактическим данным последних строк (если шапка смещена)."""
+    resolved = dict(cols)
+    file_col = resolved["file"]
+    ps_col = resolved["ps"]
 
-    def scan_col(c_idx: int):
-        cnt, max_v, last_v = 0, 0, 0
-        for r in range(last_non_empty, max(1, last_non_empty - 18), -1):
+    def count_col_nums(c_idx: int, lookback: int = 40):
+        cnt, max_v = 0, 0
+        for r in range(last_non_empty, max(1, last_non_empty - lookback), -1):
             v = ws.Cells(r, c_idx).Value
             num = 0
             if isinstance(v, (int, float)) and v > 0 and float(v).is_integer():
@@ -1622,23 +1623,47 @@ def resolve_actual_party_col_com(ws, cols: dict, last_non_empty: int) -> int:
                 num = int(v.strip())
             if num > 0:
                 cnt += 1
-                if last_v == 0:
-                    last_v = num
                 max_v = max(max_v, num)
-        return cnt, max_v, last_v
+        return cnt, max_v
 
-    cur_cnt, cur_max, _ = scan_col(party_col)
-    best_col = party_col
-    best_max = cur_max if cur_cnt >= 2 else 0
-
-    for c in range(max(qty_col + 1, party_col), party_col + 4):
+    # 1. Колонка № партии (правее ps_col)
+    party_col = resolved["party"]
+    cur_p_cnt, cur_p_max = count_col_nums(party_col, 18)
+    best_p_col = party_col
+    best_p_max = cur_p_max if cur_p_cnt >= 2 else 0
+    for c in range(max(resolved["qty"] + 1, party_col), party_col + 4):
         if c == party_col:
             continue
-        cnt, max_v, _ = scan_col(c)
-        if cnt >= 2 and (cur_cnt < 2 or max_v > best_max):
-            best_col = c
-            best_max = max_v
-    return best_col
+        cnt, max_v = count_col_nums(c, 18)
+        if cnt >= 2 and (cur_p_cnt < 2 or max_v > best_p_max):
+            best_p_col = c
+            best_p_max = max_v
+    resolved["party"] = best_p_col
+    resolved["date"] = best_p_col + 1
+
+    # 2. Колонка № счёта (левее file_col)
+    if file_col > 1:
+        best_inv_col, best_inv_cnt = resolved["inv"], 0
+        for c in range(1, file_col):
+            cnt, _ = count_col_nums(c, 60)
+            if cnt > best_inv_cnt or (cnt == best_inv_cnt and cnt > 0 and c > best_inv_col):
+                best_inv_cnt = cnt
+                best_inv_col = c
+        if best_inv_cnt > 0:
+            resolved["inv"] = best_inv_col
+
+    # 3. Колонка кол-ва (между ps_col и party_col)
+    if resolved["party"] - ps_col > 1:
+        best_qty_col, best_qty_cnt = resolved["qty"], 0
+        for c in range(ps_col + 1, resolved["party"]):
+            cnt, _ = count_col_nums(c, 30)
+            if cnt > best_qty_cnt:
+                best_qty_cnt = cnt
+                best_qty_col = c
+        if best_qty_cnt > 0:
+            resolved["qty"] = best_qty_col
+
+    return resolved
 
 
 def peek_last_party_number(issued_excel_path: str) -> int:
@@ -1648,7 +1673,7 @@ def peek_last_party_number(issued_excel_path: str) -> int:
     def extract_from_rows(rows: list) -> int:
         if not rows:
             return 0
-        party_col = 8  # 0-based default (Col I)
+        party_col = 8
         qty_col = 7
         for r_idx in range(min(10, len(rows))):
             row = rows[r_idx]
@@ -1801,10 +1826,8 @@ def write_registry_block(excel, issued_path: str, invoice_num: str, prepared: li
             last_non_empty = r
             break
 
-    # Автоматическая подстройка колонки «№ партии» по фактическим данным (защита от смещённой шапки)
-    actual_party_col = resolve_actual_party_col_com(ws, cols, last_non_empty)
-    cols["party"] = actual_party_col
-    cols["date"] = actual_party_col + 1
+    # Автоматическая подстройка колонок № счёта, кол-ва и № партии по фактическим данным
+    cols = resolve_actual_registry_cols_com(ws, cols, last_non_empty)
 
     last_party = 0
     for r in range(last_non_empty, max(1, last_non_empty - 80), -1):
@@ -3037,7 +3060,6 @@ class SpecBuilderApp(ctk.CTk):
         saved = entry.get("files") or []
         valid = [fp for fp in saved if fp and os.path.isfile(fp)]
         if not valid:
-            # Для старых записей истории (до обновления)
             messagebox.showinfo(
                 "Печать из истории",
                 "Для этой старой записи список отдельных этикеток ещё не сохранялся.\n"
