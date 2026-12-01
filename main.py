@@ -478,6 +478,26 @@ def split_label_file_and_designation(board_name: str):
     return clean, clean, ""
 
 
+def make_unique_path(folder: str, stem: str, ext: str, party_num=None) -> str:
+    """Подбирает свободное имя файла, чтобы никогда не перезаписывать занятые/чужие файлы."""
+    candidate = os.path.join(folder, f"{stem}{ext}")
+    if not os.path.exists(candidate):
+        return candidate
+    if party_num is not None:
+        base_stem = f"{stem}-{party_num}"
+        candidate = os.path.join(folder, f"{base_stem}{ext}")
+        if not os.path.exists(candidate):
+            return candidate
+    else:
+        base_stem = stem
+    n = 2
+    while True:
+        candidate = os.path.join(folder, f"{base_stem}_{n}{ext}")
+        if not os.path.exists(candidate):
+            return candidate
+        n += 1
+
+
 def find_latest_spec(spec_folder: str):
     patterns = [
         re.compile(r"сп\.?\s*(?:№\s*)?(\d+)", re.IGNORECASE),
@@ -1826,7 +1846,6 @@ def write_registry_block(excel, issued_path: str, invoice_num: str, prepared: li
             last_non_empty = r
             break
 
-    # Автоматическая подстройка колонок № счёта, кол-ва и № партии по фактическим данным
     cols = resolve_actual_registry_cols_com(ws, cols, last_non_empty)
 
     last_party = 0
@@ -1981,10 +2000,8 @@ def build_labels(cfg: dict, client_name: str, issued_file_name: str, form_folder
                 word.Visible = keep_open
                 for p in prepared:
                     base_name = p["ps_num"] if p["ps_num"] else f"сч_{invoice_num}_п{p['party_num']}"
-                    out_path = os.path.join(form_folder, f"{base_name}{ext}")
-                    if os.path.exists(out_path):
-                        out_path = os.path.join(form_folder, f"{base_name}-{p['party_num']}{ext}")
-                    shutil.copy2(tpl_path, out_path)
+                    out_path = make_unique_path(form_folder, base_name, ext, party_num=p["party_num"])
+                    shutil.copyfile(tpl_path, out_path)
 
                     doc = word.Documents.Open(out_path)
                     try:
@@ -2097,8 +2114,8 @@ def build_mars_labels(cfg: dict, client_name: str, issued_file_name: str, form_f
                 keep_open = len(prepared) <= 3
                 for p in prepared:
                     base_ps = p["ps_num"] if p["ps_num"] else f"сч_{invoice_num}"
-                    out_path = os.path.join(form_folder, f"{base_ps} -{p['party_num']}{ext}")
-                    shutil.copy2(tpl_path, out_path)
+                    out_path = make_unique_path(form_folder, f"{base_ps} -{p['party_num']}", ext)
+                    shutil.copyfile(tpl_path, out_path)
 
                     wb = com_retry(lambda: excel.Workbooks.Open(out_path))
                     try:
